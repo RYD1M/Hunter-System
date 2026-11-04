@@ -502,14 +502,19 @@ function stats(){
   return{done,tot,todXP,totXP,rank,pct,nextRank:rankNameForIndex(ri+1),xp,level,levelPct,levelXpToNext:Math.max(0,lvEnd-totXP),badCount,rawTodXP};
 }
 const CHK='<svg viewBox="0 0 12 12"><polyline points="1.5,6 4.5,9.5 10.5,2.5"/></svg>';
-const TODAY=new Date().toISOString().split('T')[0];
-// TODAY is UTC-derived, so any "day before X" calculation must also use UTC arithmetic —
-// parsing a date string as LOCAL midnight and subtracting a local day introduces an
-// off-by-one for any timezone ahead of UTC (this caused a real streak bug for UTC+6 users).
+// Formats a Date using its LOCAL calendar components (not toISOString, which is UTC-based).
+function localDateStr(d){
+  const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,'0'),day=String(d.getDate()).padStart(2,'0');
+  return `${y}-${m}-${day}`;
+}
+// TODAY rolls over at LOCAL midnight for whoever's device this runs on — every date
+// calculation in this file consistently uses local Date methods to match (never UTC),
+// so there's no local/UTC mixing anywhere, which is what caused bugs in the UTC variant.
+const TODAY=localDateStr(new Date());
 function dayBefore(dateStr){
-  const d=new Date(dateStr+'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate()-1);
-  return d.toISOString().split('T')[0];
+  const d=new Date(dateStr+'T00:00:00');
+  d.setDate(d.getDate()-1);
+  return localDateStr(d);
 }
 
 const shownDone=new Set();
@@ -792,7 +797,7 @@ function renderCD(){
 
   const near=upcoming[0];
   const d=new Date(near.date+'T12:00:00');
-  const days=Math.max(0,Math.ceil((new Date(near.date+'T00:00:00Z')-new Date())/86400000));
+  const days=Math.max(0,Math.ceil((new Date(near.date+'T00:00:00')-new Date())/86400000));
   document.getElementById('cdl').textContent=(near.icon?near.icon+' ':'')+(near.label||'Deadline');
   document.getElementById('cdd').textContent=d.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});
   document.getElementById('cds').textContent=near.subtext||'';
@@ -805,7 +810,7 @@ function renderCD(){
   let html=`<button class="sd-link" onclick="toggleMoreDeadlines()">${open?'▲ Hide':'▼ Show'} ${rest.length} more upcoming</button>`;
   if(open){
     html+=rest.map(dl=>{
-      const dys=Math.max(0,Math.ceil((new Date(dl.date+'T00:00:00Z')-new Date())/86400000));
+      const dys=Math.max(0,Math.ceil((new Date(dl.date+'T00:00:00')-new Date())/86400000));
       const dlab=new Date(dl.date+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
       return`<div class="hr"><span style="font-size:13px;color:var(--text2)">${x(dl.icon||'⏳')} ${x(dl.label)}${dl.color?` <span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:${dl.color};margin-left:4px"></span>`:''}</span><span style="color:var(--text3);font-size:11px;font-family:var(--mono)">${dlab} · ${dys}d</span></div>`;
     }).join('');
@@ -1661,13 +1666,12 @@ function statsDailyMap(){
 function renderHeatmap(){
   const el=document.getElementById('stat-heatmap');if(!el)return;
   const map=statsDailyMap();
-  // Pure UTC arithmetic throughout — local-noon anchoring only has a ±12h safety margin,
-  // which isn't enough for real timezones beyond that (e.g. UTC+14 / Kiritimati), where
-  // local noon on a date can actually fall on the PREVIOUS UTC calendar day.
-  const today=new Date(TODAY+'T00:00:00Z');
+  // Pure LOCAL arithmetic throughout — every date operation uses local Date methods
+  // consistently, so there's no local/UTC mixing anywhere in this variant.
+  const today=new Date(TODAY+'T00:00:00');
   const end=new Date(today);
-  const start=new Date(end);start.setUTCDate(start.getUTCDate()-363); // ~52 weeks back
-  start.setUTCDate(start.getUTCDate()-start.getUTCDay()); // snap back to the preceding Sunday
+  const start=new Date(end);start.setDate(start.getDate()-363); // ~52 weeks back
+  start.setDate(start.getDate()-start.getDay()); // snap back to the preceding Sunday
 
   const vw=(typeof window!=='undefined'&&window.innerWidth)?window.innerWidth:9999;
   const cell=vw<420?7:vw<820?9:11,gap=vw<420?2:3,step=cell+gap;
@@ -1680,9 +1684,9 @@ function renderHeatmap(){
   let rects='';
   let monthLabels='';
   let lastMonth=-1;
-  for(let day=new Date(start);day<=end;day.setUTCDate(day.getUTCDate()+1)){
-    const ds=day.toISOString().split('T')[0];
-    const dow=day.getUTCDay();
+  for(let day=new Date(start);day<=end;day.setDate(day.getDate()+1)){
+    const ds=localDateStr(day);
+    const dow=day.getDay();
     const weekIdx=Math.floor((day-start)/86400000/7);
     const cx=30+weekIdx*step,cy=10+dow*step;
     const rec=map[ds];
@@ -1701,8 +1705,8 @@ function renderHeatmap(){
       }
     }
     rects+=`<rect x="${cx}" y="${cy}" width="${cell}" height="${cell}" rx="2" fill="${fill}"><title>${x(tip)}</title></rect>`;
-    if(dow===0&&day.getUTCMonth()!==lastMonth){
-      lastMonth=day.getUTCMonth();
+    if(dow===0&&day.getMonth()!==lastMonth){
+      lastMonth=day.getMonth();
       const mlab=day.toLocaleDateString('en-US',{month:'short'});
       monthLabels+=`<text x="${cx}" y="8" font-size="9" fill="var(--text3)" font-family="var(--mono)">${mlab}</text>`;
     }
@@ -1829,7 +1833,7 @@ function renderTotalsChart(){
 
   const keyFor={
     day:e=>e.date,
-    week:e=>{const d=new Date(e.date+'T00:00:00Z');const day0=new Date(d);day0.setUTCDate(d.getUTCDate()-d.getUTCDay());return day0.toISOString().split('T')[0];},
+    week:e=>{const d=new Date(e.date+'T00:00:00');const day0=new Date(d);day0.setDate(d.getDate()-d.getDay());return localDateStr(day0);},
     month:e=>e.date.slice(0,7),
     year:e=>e.date.slice(0,4)
   }[totalsPeriod];
