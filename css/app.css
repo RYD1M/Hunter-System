@@ -518,3 +518,13 @@ html,body,.app{overflow-x:clip!important}
 
 /* ══ v15.2: starter setup ══ */
 #setup-card{scroll-margin-top:72px}
+
+/* ══ v15.4: red effect for skipped quests and bad habits ══ */
+.fxp{white-space:nowrap}
+.fxp.bad{color:#f87171;text-shadow:0 0 14px #dc2626,0 0 28px #7f1d1d;animation:flbad 1.5s ease-out forwards}
+@keyframes flbad{0%{opacity:0;transform:translateY(6px)}8%{opacity:1;transform:translateX(-5px)}16%{transform:translateX(5px)}24%{transform:translateX(-3px)}32%{transform:none}65%{opacity:1;transform:none}100%{opacity:0;transform:translateY(22px)}}
+.fxs.bad{background:#ef4444;box-shadow:0 0 8px #dc2626}
+#nextup.skipped{animation:skipsh .45s ease-out}
+@keyframes skipsh{0%{filter:drop-shadow(0 0 16px rgba(239,68,68,.9))}20%{transform:translateX(-5px)}40%{transform:translateX(5px)}60%{transform:translateX(-3px)}100%{transform:none;filter:none}}
+@media(hover:hover){.nu .nb.nb2:hover{border-color:rgba(239,68,68,.8);color:#fca5a5;background:rgba(239,68,68,.12);box-shadow:0 0 18px rgba(239,68,68,.35)}}
+.nu .nb.nb2:active{border-color:rgba(239,68,68,.8);color:#fca5a5;background:rgba(239,68,68,.12)}
