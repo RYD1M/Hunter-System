@@ -521,6 +521,9 @@ html,body,.app{overflow-x:clip!important}
 
 /* ══ v15.4: red effect for skipped quests and bad habits ══ */
 .fxp{white-space:nowrap}
+.fxp.calm{color:#a5f3fc;text-shadow:0 0 12px #0e7490}
+.fxp.win{color:#6ee7b7;text-shadow:0 0 14px #059669}
+.fxp.calm,.fxp.win{animation-duration:1.5s}
 .fxp.bad{color:#f87171;text-shadow:0 0 14px #dc2626,0 0 28px #7f1d1d;animation:flbad 1.5s ease-out forwards}
 @keyframes flbad{0%{opacity:0;transform:translateY(6px)}8%{opacity:1;transform:translateX(-5px)}16%{transform:translateX(5px)}24%{transform:translateX(-3px)}32%{transform:none}65%{opacity:1;transform:none}100%{opacity:0;transform:translateY(22px)}}
 .fxs.bad{background:#ef4444;box-shadow:0 0 8px #dc2626}
@@ -528,3 +531,38 @@ html,body,.app{overflow-x:clip!important}
 @keyframes skipsh{0%{filter:drop-shadow(0 0 16px rgba(239,68,68,.9))}20%{transform:translateX(-5px)}40%{transform:translateX(5px)}60%{transform:translateX(-3px)}100%{transform:none;filter:none}}
 @media(hover:hover){.nu .nb.nb2:hover{border-color:rgba(239,68,68,.8);color:#fca5a5;background:rgba(239,68,68,.12);box-shadow:0 0 18px rgba(239,68,68,.35)}}
 .nu .nb.nb2:active{border-color:rgba(239,68,68,.8);color:#fca5a5;background:rgba(239,68,68,.12)}
+
+/* ══ v16: task editor, weekday tasks, System banners ══ */
+.db.ed svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;display:block}
+.db.ed:hover{color:#67e8f9;background:rgba(34,211,238,.12)}
+.db:focus-visible,.di-del:focus-visible{opacity:1}
+.cb:focus-visible,.db:focus-visible,.btn:focus-visible,.nb:focus-visible,.tab:focus-visible{outline:2px solid #67e8f9;outline-offset:2px}
+/* touch screens have no hover, so these buttons were invisible there */
+@media(hover:none){.db,.di-del{opacity:.75}.db{padding:6px 8px;font-size:20px}.db.ed svg{width:18px;height:18px}.tr{gap:8px}}
+.tr.other .tt{cursor:default;opacity:.65}
+.te{padding:14px 1.6rem;border-bottom:1px solid var(--border);background:rgba(34,211,238,.05)}
+.te .inf{margin-bottom:10px}
+.te-days{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-bottom:10px}
+.te-d{padding:8px 0;border:1px solid var(--border2);background:transparent;color:var(--text3);font-family:var(--fl);font-weight:600;font-size:12px;cursor:pointer}
+.te-d.on{background:rgba(34,211,238,.16);border-color:rgba(34,211,238,.6);color:#a5f3fc}
+.te-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.te-row+.te-row{margin-top:10px}
+.te-row .slf{flex:1;min-width:130px;margin:0}
+.te .ib{padding:9px 13px;font-size:13px}
+@media(max-width:560px){.te{padding:14px 1.1rem}}
+.fxs.calm{background:#67e8f9;box-shadow:0 0 8px #0891b2}
+.fxs.win{background:#34d399;box-shadow:0 0 8px #059669}
+.sys-toast.msg{z-index:401}
+body:has(.sys-toast.has-undo.on) .sys-toast.msg{margin-bottom:64px}
+.sys-ban{--c:34,211,238;position:fixed;left:50%;top:18%;z-index:390;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);padding:20px 44px;text-align:center;pointer-events:none;
+  background:linear-gradient(90deg,transparent,rgba(5,15,32,.97) 14%,rgba(5,15,32,.97) 86%,transparent);border-top:1px solid rgba(var(--c),.9);border-bottom:1px solid rgba(var(--c),.9);box-shadow:0 0 60px -10px rgba(var(--c),.5);animation:ban 2.6s ease-out forwards}
+.sys-ban b{display:block;font-family:var(--fd);font-weight:800;font-size:clamp(20px,5.5vw,32px);letter-spacing:.1em;color:rgb(var(--c));text-shadow:0 0 22px rgba(var(--c),.8);overflow-wrap:anywhere}
+.sys-ban span{display:block;margin-top:6px;font-size:14.5px;color:#e2e8f0;overflow-wrap:anywhere}
+.sys-ban.gold{--c:251,191,36}.sys-ban.green{--c:52,211,153}.sys-ban.red{--c:248,113,113}
+.sys-ban.still{animation:banc 2.6s linear forwards}
+@keyframes ban{0%{opacity:0;clip-path:inset(0 50% 0 50%)}12%{opacity:1;clip-path:inset(0 0 0 0)}80%{opacity:1;transform:translateX(-50%)}100%{opacity:0;transform:translate(-50%,-14px)}}
+@keyframes banc{0%,100%{opacity:0}8%,85%{opacity:1}}
+/* readable secondary buttons */
+.ib{color:#a8b8d0;border-color:rgba(148,163,184,.35)}
+.addlnk,.sd-link{color:#8fa3bf}
+@media(max-width:560px){#panel-today .sg{grid-template-columns:repeat(3,1fr);gap:8px}#panel-today .st{padding:.9rem .3rem}#panel-today .sl{letter-spacing:.06em}}

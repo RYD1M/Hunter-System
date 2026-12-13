@@ -1,5 +1,5 @@
 // ════════════════════════════════════════════════════════
-//  HUNTER SYSTEM  v15  (app/ project: see README.md)
+//  HUNTER SYSTEM  v16  (app/ project: see README.md)
 //  Fully offline · localStorage · export/import backup
 //  v14: safe import, midnight rollover, undo, skip, shortcuts,
 //       phone tab bar, weekly review, backup reminder
@@ -19,7 +19,7 @@ const DEFAULT_BADHABITS=[];
 const getBadHabits=()=>_g('hs:badhabits',JSON.parse(JSON.stringify(DEFAULT_BADHABITS)));
 const setBadHabits=v=>_s('hs:badhabits',v);
 const getBadChecks=(date)=>_g('hs:bad:'+(date||TODAY),[]);
-const setBadChecks=(v,date)=>_s('hs:bad:'+(date||TODAY),v);
+const setBadChecks=(v,date)=>{dropUndo();return _s('hs:bad:'+(date||TODAY),v);};
 let bhColor=null;
 
 // One-time migration: fold the old single cfg.deadline into the new list, if one was set.
@@ -97,7 +97,7 @@ function stats(){
   const subjs=getSubjs(),d=getDD(),xp=(getCfg().xpPerTask)||25,bhxp=(getCfg().xpPerBadHabit)??15;
   let tot=0,done=0;
   subjs.filter(s=>s.active).forEach(s=>{
-    (s.tasks||[]).forEach((_,i)=>{tot++;if(d.checks[s.id+':r:'+i])done++;});
+    dueIdx(s).forEach(i=>{tot++;if(d.checks[s.id+':r:'+i])done++;});
     (d.extras||[]).filter(e=>e.subjectId===s.id).forEach((_,i)=>{tot++;if(d.checks[s.id+':e:'+i])done++;});
   });
   const badCount=getBadChecks().length;
@@ -150,13 +150,26 @@ const _s=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch{_storageFa
 const _ss=(k,v)=>{try{localStorage.setItem(k,v);}catch{_storageFailWarn();}};
 const _gs=(k,fb)=>{try{return localStorage.getItem(k)||fb;}catch{return fb;}};
 
-const getCfg=()=>_g('hs:cfg',DEFAULT_CFG);
+const getCfg=()=>{
+  const c={...DEFAULT_CFG,...(_g('hs:cfg',null)||{})},t=Number(c.xpPerTask),b=Number(c.xpPerBadHabit);
+  c.xpPerTask=t>0&&isFinite(t)?t:DEFAULT_CFG.xpPerTask;c.xpPerBadHabit=b>=0&&isFinite(b)?b:DEFAULT_CFG.xpPerBadHabit;
+  return c;
+};
 const setCfg=v=>_s('hs:cfg',v);
 const getSubjs=()=>_g('hs:subjs',JSON.parse(JSON.stringify(DEFAULT_SUBJECTS)));
-const setSubjs=v=>{_s('hs:subjs',v);const d=_g('hs:d:'+TODAY,null);if(d){d.snap=taskSnap(v);_s('hs:d:'+TODAY,d);}};
-function taskSnap(subjs){return (subjs||getSubjs()).filter(s=>s.active).map(s=>({id:s.id,n:(s.tasks||[]).length}));}
+const setSubjs=v=>{dropUndo();_s('hs:subjs',v);const d=_g('hs:d:'+TODAY,null);if(d){d.snap=taskSnap(v);_s('hs:d:'+TODAY,d);}};
+// A base task can be limited to weekdays: {text, days:[1,3,5]} (0 = Sunday). No days = every day.
+const DAY_N=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const dueOn=(t,ds)=>!Array.isArray(t.days)||!t.days.length||t.days.includes(new Date(ds+'T12:00:00').getDay());
+const dueIdx=(s,ds)=>(s.tasks||[]).map((t,i)=>dueOn(t,ds||TODAY)?i:-1).filter(i=>i>=0);
+const daysLabel=t=>!Array.isArray(t.days)||!t.days.length||t.days.length===7?'':[1,2,3,4,5,6,0].filter(d=>t.days.includes(d)).map(d=>DAY_N[d]).join(' ');
+// A day with tasks in the app but none planned for that weekday is a rest day: it never breaks a streak.
+function isRestDay(ds){const s=getSubjs().filter(z=>z.active&&(z.tasks||[]).length);return s.length>0&&s.every(z=>!dueIdx(z,ds).length);}
+function prevQuestDay(ds){let d=dayBefore(ds);for(let i=0;i<7&&isRestDay(d);i++)d=dayBefore(d);return d;}
+const streakContinues=(last,ds)=>!!last&&last<ds&&last>=prevQuestDay(ds);
+function taskSnap(subjs){return (subjs||getSubjs()).filter(s=>s.active).map(s=>({id:s.id,n:(s.tasks||[]).length,due:dueIdx(s)}));}
 const getDD=()=>_g('hs:d:'+TODAY,{checks:{},extras:[]});
-const setDD=v=>{v.snap=taskSnap();_s('hs:d:'+TODAY,v);};
+const setDD=v=>{dropUndo();v.snap=taskSnap();_s('hs:d:'+TODAY,v);};
 const getTmr=()=>_g('hs:tmr',[]);
 const setTmr=v=>_s('hs:tmr',v);
 const getHist=()=>_g('hs:hist',[]);
@@ -172,8 +185,7 @@ function liveStreak(){
   if(last===TODAY)return base; // today already officially closed out
   const{done}=stats();
   if(done<=0)return base; // no activity yet today — don't inflate
-  const yest=dayBefore(TODAY);
-  if(last===yest)return base+1; // continuing an existing streak
+  if(streakContinues(last,TODAY))return base+1; // continuing an existing streak
   return 1; // streak had broken, but today's activity starts a fresh one
 }
 const getNoteLog=(date)=>_g('hs:nlog:'+(date||TODAY),[]);
@@ -312,8 +324,8 @@ async function resetAll(){
 
 // Reset subjects only
 async function resetSubjsOnly(){
-  if(!(await sysConfirm('Clear all subjects? Custom subjects and base tasks will be removed. XP and history are safe.')))return;
-  _s('hs:subjs',JSON.parse(JSON.stringify(DEFAULT_SUBJECTS)));
+  if(!(await sysConfirm('Clear all subjects and their tasks?\n\nPast days keep their XP and history. Anything you ticked today is removed.')))return;
+  setSubjs(JSON.parse(JSON.stringify(DEFAULT_SUBJECTS)));setTmr([]);setDD({checks:{},extras:[]});refreshSavedToday();renderTmr();
   editId=null;editClr=null;
   renderSList();renderBoard();renderCard();renderSealed();
 }
@@ -372,8 +384,8 @@ function autoCommitPastDays(){
       let sDone=0,sTot=0;
       // v14: prefer the snapshot saved with that day; older records fall back to today's list
       const snapRow=dd.snap?dd.snap.find(z=>z.id===s.id):null;
-      const nR=dd.snap?(snapRow?snapRow.n:0):(s.tasks||[]).length;
-      for(let i=0;i<nR;i++){tot++;sTot++;if(dd.checks[s.id+':r:'+i]){done++;sDone++;}}
+      const due=dd.snap?(snapRow?(Array.isArray(snapRow.due)?snapRow.due:Array.from({length:snapRow.n||0},(_,i)=>i)):[]):dueIdx(s,date);
+      for(const i of due){tot++;sTot++;if(dd.checks[s.id+':r:'+i]){done++;sDone++;}}
       (dd.extras||[]).filter(e=>e.subjectId===s.id).forEach((_,i)=>{tot++;sTot++;if(dd.checks[s.id+':e:'+i]){done++;sDone++;}});
       if(sTot>0)bySubject.push({id:s.id,name:s.name,color:s.color,done:sDone,total:sTot});
     });
@@ -391,11 +403,10 @@ function autoCommitPastDays(){
     // History/Stats, but must NOT count as a streak day (checkStreakGap will correctly
     // treat it as a gap the next time the app loads).
     if(done>0){
-      const prevStr=dayBefore(date);
       const last=getLast();
-      if(last===prevStr)_s('hs:streak',getStreak()+1);
+      if(streakContinues(last,date))_s('hs:streak',getStreak()+1);
       else if(last!==date)_s('hs:streak',1);
-      _ss('hs:last',date);
+      if(!last||date>last)_ss('hs:last',date);
     }
     recovered++;
   });
@@ -408,7 +419,7 @@ function autoCommitPastDays(){
 function checkStreakGap(){
   const last=getLast();
   if(!last||last===TODAY)return; // never used before, or already up to date today
-  if(last!==dayBefore(TODAY))_s('hs:streak',0); // last known activity isn't yesterday — streak broke
+  if(last<TODAY&&!streakContinues(last,TODAY))_s('hs:streak',0); // last known activity isn't yesterday — streak broke
 }
 
 function init(){
@@ -509,7 +520,7 @@ function renderCard(){
 
 // ── RENDER BOARD ─────────────────────────────────────────
 // ── TODAY v2: priority groups + Next up ──────────────────
-const openSubj=new Map(),addOpen=new Set();let hobbyOpen=null;
+const openSubj=new Map(),addOpen=new Set(),shownOther=new Set(),addDraft=new Map();let hobbyOpen=null,editTask=null;
 const T_GROUPS=[
   {t:'🔴 Critical',d:'Do these first',c:'#EF4444',f:s=>s.priority==='CRITICAL'},
   {t:'🔵 High',d:'Next, once critical is done',c:'#3B82F6',f:s=>s.priority==='HIGH'},
@@ -518,11 +529,12 @@ const T_GROUPS=[
 function subjInfo(s,d){
   const rec=s.tasks||[],ext=(d.extras||[]).filter(e=>e.subjectId===s.id);
   const allT=[
-    ...rec.map((t,i)=>({text:t.text,type:'r',idx:i,done:!!d.checks[s.id+':r:'+i]})),
+    ...dueIdx(s).map(i=>({text:rec[i].text,type:'r',idx:i,days:daysLabel(rec[i]),done:!!d.checks[s.id+':r:'+i]})),
     ...ext.map((t,i)=>({text:t.text,type:'e',idx:i,done:!!d.checks[s.id+':e:'+i],extra:true}))
   ];
   const doneL=allT.filter(t=>t.done),undone=allT.filter(t=>!t.done);
-  return {allT,doneL,undone,tot:allT.length,done:doneL.length,all:allT.length>0&&!undone.length};
+  const other=rec.map((t,i)=>({text:t.text,type:'r',idx:i,days:daysLabel(t),other:true})).filter(t=>!dueOn(rec[t.idx],TODAY));
+  return {allT,doneL,undone,other,tot:allT.length,done:doneL.length,all:allT.length>0&&!undone.length};
 }
 const nuSkip=new Set(); // v14: tasks skipped in "Next quest" this session
 function pickNext(active,info){
@@ -533,10 +545,16 @@ function pickNext(active,info){
   }
   return null;
 }
-function renderNextUp(pick,any){
+function renderNextUp(pick,any,tot){
   const el=document.getElementById('nextup');if(!el)return;
   el.innerHTML='';if(!any)return;
   const box=mk('div','nu'+(pick?'':' fin')),L=mk('div','');
+  if(!pick&&!tot){ // active subjects, but nothing to do today
+    L.innerHTML=isRestDay(TODAY)
+      ?'<div class="nl">Rest day</div><div class="nt">No quests planned for today</div><div class="ns">Your streak is safe. Recover, Hunter.</div>'
+      :'<div class="nl">No quests yet</div><div class="nt">Add your first task below</div><div class="ns">Open a subject and press + Add task.</div>';
+    box.appendChild(L);el.appendChild(box);return;
+  }
   if(!pick){
     L.innerHTML='<div class="nl" style="color:var(--green)">All done</div><div class="nt">Every task is complete 🎉</div><div class="ns">Write your daily log below, then save &amp; close the day.</div>';
     box.appendChild(L);el.appendChild(box);return;
@@ -551,6 +569,9 @@ function renderNextUp(pick,any){
 }
 function renderBoard(){
   const subjs=getSubjs(),d=getDD(),board=document.getElementById('board');
+  // Re-drawing must not lose what someone is typing: remember the focused field, restore it after.
+  const foc=document.activeElement,fk=foc&&foc.dataset&&board.contains(foc)?foc.dataset.fk:null,pos=fk&&foc.type==='text'?foc.selectionStart:null;
+  if(fk)setTimeout(()=>{const f=board.querySelector('[data-fk="'+fk+'"]');if(f&&document.activeElement!==f){f.focus({preventScroll:true});if(pos!==null)try{f.setSelectionRange(pos,pos);}catch{}}},0);
   board.innerHTML='';
   const active=subjs.filter(s=>s.active);
   if(!active.length){
@@ -561,7 +582,7 @@ function renderBoard(){
   }
   const info=new Map(active.map(s=>[s.id,subjInfo(s,d)]));
   const pick=pickNext(active,info);
-  renderNextUp(pick,true);
+  renderNextUp(pick,true,[...info.values()].reduce((n,i)=>n+i.tot,0));
   const mainDone=!pick||pick.g.hobby;
   T_GROUPS.forEach(g=>{
     const list=active.filter(g.f);if(!list.length)return;
@@ -583,54 +604,144 @@ function renderBoard(){
       const pg=mk('div','scp');pg.innerHTML='<div style="width:'+(i.tot?Math.round(i.done/i.tot*100):0)+'%;background:'+s.color+'"></div>';wrap.appendChild(pg);
       if(open){
         if(s.warning){const w=mk('div','wb');w.textContent='⚠ '+s.warning;wrap.appendChild(w);}
-        if(!i.tot){const es=mk('div','es');es.textContent='No tasks yet — add yours below ↓';wrap.appendChild(es);}
-        i.undone.forEach(t=>wrap.appendChild(makeRow(s,t.idx,t.type,t.text,false,t.extra)));
+        if(!i.tot){const es=mk('div','es');es.textContent=i.other.length?'Nothing planned for today.':'No tasks yet — add yours below ↓';wrap.appendChild(es);}
+        i.undone.forEach(t=>wrap.appendChild(makeRow(s,t,false)));
         if(i.doneL.length){
           const showDone=shownDone.has(s.id);
           const link=mk('button','sd-link');
           link.textContent=(showDone?'▲ Hide':'▼ Show')+' '+i.doneL.length+' completed';
           link.onclick=()=>{shownDone.has(s.id)?shownDone.delete(s.id):shownDone.add(s.id);renderBoard();};
           wrap.appendChild(link);
-          if(showDone)i.doneL.forEach(t=>wrap.appendChild(makeRow(s,t.idx,t.type,t.text,true,t.extra)));
+          if(showDone)i.doneL.forEach(t=>wrap.appendChild(makeRow(s,t,true)));
+        }
+        if(i.other.length){
+          const on=shownOther.has(s.id),link=mk('button','sd-link');
+          link.textContent=(on?'▲ Hide':'▼ Show')+' '+i.other.length+' for other days';
+          link.onclick=()=>{on?shownOther.delete(s.id):shownOther.add(s.id);renderBoard();};
+          wrap.appendChild(link);
+          if(on)i.other.forEach(t=>wrap.appendChild(makeRow(s,t,false)));
         }
         if(addOpen.has(s.id))wrap.appendChild(makeAddArea(s.id));
-        else{const a=mk('button','addlnk');a.textContent='+ Add task';a.onclick=()=>{addOpen.add(s.id);renderBoard();};wrap.appendChild(a);}
+        else{const a=mk('button','addlnk');a.textContent='+ Add task';a.onclick=()=>{addOpen.add(s.id);renderBoard();const f=document.querySelector('[data-fk="add-'+s.id+'"]');if(f)f.focus();};wrap.appendChild(a);}
       }
       board.appendChild(wrap);
     });
   });
 }
 
-function makeRow(s,idx,type,text,done,isExtra){
-  const cfg=getCfg();
-  const row=mk('div','tr');
+function makeRow(s,t,done){
+  const{idx,type,text}=t;
+  if(editTask&&editTask.sid===s.id&&editTask.type===type&&editTask.idx===idx)return makeEditRow(s,t);
+  const row=mk('div','tr'+(t.other?' other':''));
   const cb=mk('div','cb'+(done?' on':''));cb.innerHTML=done?CHK:'';
-  cb.onclick=()=>toggleTask(s.id,idx,type,row);
   const tt=mk('span','tt'+(done?' done':''));
-  tt.innerHTML=x(text)+'<span class="txp">+'+(cfg.xpPerTask||25)+' XP</span>'+(isExtra?'<span class="ttag">[today]</span>':'');
-  tt.onclick=()=>toggleTask(s.id,idx,type,row);
-  const db=mk('button','db');db.innerHTML='&times;';
-  db.title=type==='r'?'Remove from base recurring list permanently':'Remove (today only)';
-  db.onclick=e=>{e.stopPropagation();const before=snapToday();delTask(s.id,idx,type);offerUndo(type==='r'?'Task removed from base list':'Task removed',before);};
-  row.appendChild(cb);row.appendChild(tt);row.appendChild(db);
+  tt.innerHTML=x(text)+(t.days?'<span class="ttag">['+x(t.days)+']</span>':'')+(t.extra?'<span class="ttag">[today]</span>':'')+(t.other?'':'<span class="txp">+'+getCfg().xpPerTask+' XP</span>');
+  if(!t.other){
+    const go=()=>toggleTask(s.id,idx,type,row);
+    cb.onclick=go;tt.onclick=go;
+    cb.tabIndex=0;cb.setAttribute('role','checkbox');cb.setAttribute('aria-checked',done);cb.setAttribute('aria-label',text);
+    cb.onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();if(!e.repeat)cb.click();}};
+  }else cb.style.visibility='hidden';
+  const eb=mk('button','db ed');eb.innerHTML='<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg>';eb.title='Edit, move or choose days';eb.setAttribute('aria-label','Edit '+text);
+  eb.onclick=e=>{e.stopPropagation();openEdit(s.id,type,idx);};
+  const db=mk('button','db x');db.innerHTML='&times;';db.setAttribute('aria-label','Delete '+text);
+  db.title=type==='r'?'Delete this task for good':'Remove (today only)';
+  db.onclick=e=>{e.stopPropagation();const before=snapToday();delTask(s.id,idx,type);offerUndo('Task deleted',before);};
+  row.appendChild(cb);row.appendChild(tt);row.appendChild(eb);row.appendChild(db);
   return row;
+}
+
+// ── EDIT A TASK: text, weekdays, order, subject ──
+function openEdit(sid,type,idx){
+  const s=getSubjs().find(z=>z.id===sid);if(!s)return;
+  const t=type==='r'?(s.tasks||[])[idx]:(getDD().extras||[]).filter(e=>e.subjectId===sid)[idx];if(!t)return;
+  editTask={sid,type,idx,text:t.text,days:Array.isArray(t.days)&&t.days.length?t.days.slice():[0,1,2,3,4,5,6],to:sid};
+  // make sure the row is visible, wherever the task is listed
+  openSubj.set(sid,true);const g=T_GROUPS.find(z=>z.f(s));if(g&&g.hobby)hobbyOpen=true;
+  if(getDD().checks[sid+':'+type+':'+idx])shownDone.add(sid);if(type==='r'&&!dueOn(t,TODAY))shownOther.add(sid);
+  renderBoard();
+  const f=document.querySelector('[data-fk="edit"]');if(f){f.focus();f.select();}
+}
+function closeEdit(){editTask=null;renderBoard();}
+function makeEditRow(s,t){
+  const E=editTask,box=mk('div','te');
+  const inp=mk('input','inf');inp.type='text';inp.maxLength=160;inp.value=E.text;inp.dataset.fk='edit';inp.setAttribute('aria-label','Task text');
+  inp.oninput=()=>{E.text=inp.value;};
+  inp.onkeydown=e=>{if(e.key==='Enter')saveEditTask();else if(e.key==='Escape'){e.stopPropagation();closeEdit();}};
+  box.appendChild(inp);
+  if(t.type==='r'){
+    const dl=mk('div','te-days');
+    [1,2,3,4,5,6,0].forEach(d=>{const b=mk('button','te-d'+(E.days.includes(d)?' on':''));b.textContent=DAY_N[d];b.setAttribute('aria-pressed',E.days.includes(d));
+      b.onclick=()=>{E.days=E.days.includes(d)?E.days.filter(z=>z!==d):[...E.days,d];renderBoard();};dl.appendChild(b);});
+    box.appendChild(dl);
+    const r=mk('div','te-row'),sel=mk('select','slf');sel.setAttribute('aria-label','Subject');
+    getSubjs().forEach(z=>{const o=mk('option');o.value=z.id;o.textContent=z.name;o.selected=z.id===E.to;sel.appendChild(o);});
+    sel.onchange=()=>{E.to=sel.value;};
+    const mv=(txt,by,ttl)=>{const b=mk('button','ib');b.textContent=txt;b.title=ttl;b.setAttribute('aria-label',ttl);b.onclick=()=>moveTask(by);return b;};
+    r.appendChild(sel);r.appendChild(mv('↑',-1,'Move up'));r.appendChild(mv('↓',1,'Move down'));box.appendChild(r);
+  }
+  const ac=mk('div','te-row'),sv=mk('button','btn bp'),cn=mk('button','ib');
+  sv.textContent='Save';sv.onclick=saveEditTask;cn.textContent='Cancel';cn.onclick=closeEdit;ac.appendChild(sv);ac.appendChild(cn);
+  if(t.type==='e'){const b=mk('button','ib');b.textContent='Make it daily';b.onclick=()=>saveEditTask(true);ac.appendChild(b);}
+  box.appendChild(ac);return box;
+}
+// Ticks are stored by position, so any change to the order has to carry each tick with its task.
+function editBase(fn){
+  const subjs=getSubjs(),d=getDD();
+  const rows=new Map(subjs.map(s=>[s.id,(s.tasks||[]).map((t,i)=>({t,on:d.checks[s.id+':r:'+i]}))]));
+  fn(rows);
+  const nc={};Object.keys(d.checks).forEach(k=>{if(k.split(':')[1]!=='r')nc[k]=d.checks[k];});
+  subjs.forEach(s=>{const l=rows.get(s.id);s.tasks=l.map(r=>r.t);l.forEach((r,i)=>{if(r.on!==undefined)nc[s.id+':r:'+i]=r.on;});});
+  d.checks=nc;setSubjs(subjs);setDD(d);nuSkip.clear();
+}
+function afterTaskChange(){refreshSavedToday();renderBoard();renderCard();renderSList();refreshStatsIfActive();}
+function moveTask(by){
+  const E=editTask;if(!E)return;
+  editBase(rows=>{const l=rows.get(E.sid),j=E.idx+by;if(!l||j<0||j>=l.length)return;[l[E.idx],l[j]]=[l[j],l[E.idx]];E.idx=j;});
+  afterTaskChange();
+}
+function saveEditTask(makeDaily){
+  const E=editTask;if(!E)return;
+  const text=E.text.trim();if(!text){const f=document.querySelector('[data-fk="edit"]');if(f)f.focus();return;}
+  if(E.type==='r'){
+    if(!E.days.length){sysAlert('Pick at least one day.');return;}
+    const before=snapToday();
+    editBase(rows=>{
+      const l=rows.get(E.sid),r=l&&l[E.idx];if(!r)return;
+      r.t.text=text;if(E.days.length===7)delete r.t.days;else r.t.days=E.days.slice().sort();
+      if(E.to!==E.sid&&rows.has(E.to)){l.splice(E.idx,1);rows.get(E.to).push(r);}
+    });
+    editTask=null;afterTaskChange();offerUndo('Task updated',before);
+  }else{
+    const before=snapToday(),d=getDD(),own=(d.extras||[]).filter(e=>e.subjectId===E.sid)[E.idx];
+    if(!own){closeEdit();return;}
+    own.text=text;setDD(d);
+    if(makeDaily===true){
+      const on=d.checks[E.sid+':e:'+E.idx];editTask=null;delTask(E.sid,E.idx,'e');
+      editBase(rows=>{const l=rows.get(E.sid);if(l)l.push({t:{text},on});});
+    }
+    editTask=null;afterTaskChange();offerUndo(makeDaily===true?'Now a daily task':'Task updated',before);
+  }
+  window.updatePrayerTasks&&updatePrayerTasks()&&renderBoard();
 }
 
 function makeAddArea(sid){
   const area=mk('div','aa');
   const tr=mk('div','tr-row');
-  const types=[{k:'today',l:'Today only',c:'st'},{k:'base',l:'Add to base',c:'sb'},{k:'tmr',l:'Queue tomorrow',c:'sm'}];
-  let sel='today';
+  const types=[{k:'today',l:'Today only',c:'st'},{k:'base',l:'Every day',c:'sb'},{k:'tmr',l:'Tomorrow',c:'sm'}];
+  const subj=getSubjs().find(s=>s.id===sid);
+  const D=addDraft.get(sid)||{sel:subj&&(subj.tasks||[]).length?'today':'base',text:''};addDraft.set(sid,D);
   types.forEach(t=>{
-    const b=mk('button','tb'+(t.k==='today'?' st':''));b.textContent=t.l;
-    b.title=t.k==='today'?'Only today':t.k==='base'?'Every day (recurring)':'Tomorrow\'s board';
-    b.onclick=()=>{sel=t.k;tr.querySelectorAll('.tb').forEach(x=>x.className='tb');b.className='tb '+t.c;};
+    const b=mk('button','tb'+(t.k===D.sel?' '+t.c:''));b.textContent=t.l;
+    b.title=t.k==='today'?'Only today':t.k==='base'?'Repeats. Edit the task later to choose weekdays.':'On tomorrow\'s board';
+    b.onclick=()=>{D.sel=t.k;tr.querySelectorAll('.tb').forEach(x=>x.className='tb');b.className='tb '+t.c;};
     tr.appendChild(b);
   });
   const ar=mk('div','ar');
-  const inp=mk('input','ai');inp.type='text';inp.placeholder='New task...';inp.maxLength=160;
+  const inp=mk('input','ai');inp.type='text';inp.placeholder='New task...';inp.maxLength=160;inp.value=D.text;inp.dataset.fk='add-'+sid;
+  inp.oninput=()=>{D.text=inp.value;};
   const btn=mk('button','ab');btn.textContent='+ Add';
-  const go=()=>{const v=inp.value.trim();if(!v)return;addTask(sid,v,sel);inp.value='';};
+  const go=()=>{const v=inp.value.trim();if(!v){inp.focus();return;}D.text='';inp.value='';inp.focus();addTask(sid,v,D.sel);};
   btn.onclick=go;inp.onkeydown=e=>{if(e.key==='Enter')go();};
   ar.appendChild(inp);ar.appendChild(btn);
   area.appendChild(tr);area.appendChild(ar);return area;
@@ -671,6 +782,9 @@ function refreshStatsIfActive(){
 const UNDO_KEYS=()=>['hs:subjs','hs:d:'+TODAY,'hs:bad:'+TODAY];
 const snapToday=()=>UNDO_KEYS().map(k=>[k,localStorage.getItem(k)]);
 let undoFn=null,undoTimer=null;
+// Undo puts back a snapshot, so it is only valid until the next change. Without this, undoing a
+// tick would also wipe a task you added right after it.
+function dropUndo(){if(!undoFn)return;undoFn=null;clearTimeout(undoTimer);document.querySelectorAll('.sys-toast.has-undo .undo').forEach(b=>{if(b.textContent==='UNDO')b.closest('.sys-toast').remove();});}
 function offerUndo(label,snap){
   document.querySelectorAll('.sys-toast.has-undo').forEach(t=>t.remove());
   clearTimeout(undoTimer);
@@ -682,10 +796,10 @@ function offerUndo(label,snap){
       if(localStorage.getItem(k)===v)return;
       v===null?localStorage.removeItem(k):localStorage.setItem(k,v);
     }catch{}});
-    refreshSavedToday();undoFn=null;t.remove();
+    refreshSavedToday();undoFn=null;editTask=null;nuSkip.clear();t.remove();
     renderBoard();renderCard();renderBadHabits();renderSList();renderSealed();refreshStatsIfActive();
   };
-  b.onclick=()=>undoFn&&undoFn();
+  b.onclick=()=>{if(undoFn)undoFn();};
   t.appendChild(m);t.appendChild(b);document.body.appendChild(t);
   requestAnimationFrame(()=>t.classList.add('on'));
   undoTimer=setTimeout(()=>{undoFn=null;t.classList.remove('on');setTimeout(()=>t.remove(),400);},6000);
@@ -700,19 +814,32 @@ function refreshSavedToday(){
   _s('hs:hist',hist);
 }
 
+// Compare before/after and let the System comment on the biggest thing that happened.
+function react(was,sid){
+  if(!window.hsBanner)return;
+  const now=stats(),rk=v=>rankIndexForXP(v.totXP);
+  if(rk(now)>rk(was))return hsBanner('RANK UP',now.rank+(now.rank.length<4?'-Rank':'')+' reached','gold');
+  if(rk(now)<rk(was))return hsBanner('RANK LOST','Back to '+now.rank+(now.rank.length<4?'-Rank':''),'red');
+  if(now.tot&&now.done===now.tot&&was.done<was.tot)return hsBanner('ALL QUESTS CLEARED','Save the day and rest, Hunter','gold');
+  if(now.level>was.level)return hsBanner('LEVEL UP','Lv. '+was.level+' → Lv. '+now.level);
+  if(now.level<was.level)return hsBanner('LEVEL LOST','Lv. '+was.level+' → Lv. '+now.level,'red');
+  if(sid){const s=getSubjs().find(z=>z.id===sid),i=s&&subjInfo(s,getDD());if(i&&i.all&&i.tot>1)hsBanner('SUBJECT CLEARED',s.name,'green');}
+}
+
 function toggleTask(sid,idx,type,rowEl){
-  const before=snapToday();
+  const before=snapToday(),was=stats();
   const d=getDD();const k=sid+':'+type+':'+idx;
   const nowDone=!d.checks[k];d.checks[k]=nowDone;setDD(d);refreshSavedToday();
   renderCard();refreshStatsIfActive(); // instant numeric feedback, regardless of the row's own animation
   if(nowDone&&rowEl){rowEl.classList.add('vanishing');setTimeout(()=>{renderBoard();},440);}
   else{renderBoard();}
   if(nowDone)offerUndo('Quest complete',before);
+  react(was,nowDone?sid:null);
 }
 
 let shownBadDone=false;
 function toggleBadHabit(id,rowEl){
-  const before=snapToday();
+  const before=snapToday(),was=stats();
   const checked=getBadChecks();
   const i=checked.indexOf(id);
   const nowOn=i<0;
@@ -722,6 +849,7 @@ function toggleBadHabit(id,rowEl){
   if(nowOn&&rowEl){rowEl.classList.add('vanishing');setTimeout(()=>{renderBadHabits();},440);}
   else{renderBadHabits();}
   if(nowOn)offerUndo('Bad habit logged',before);
+  react(was,null);
 }
 
 function renderBadHabits(){
@@ -752,7 +880,7 @@ function renderBadHabits(){
 
   if(addEl){
     addEl.innerHTML=`<div style="display:flex;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
-      <input type="text" class="icon-inp" id="bh-quick-icon" placeholder="⚠️" maxlength="2" style="width:36px;font-size:15px">
+      <input type="text" class="icon-inp" id="bh-quick-icon" placeholder="⚠️" maxlength="8" style="width:36px;font-size:15px">
       <input type="text" class="inf" id="bh-quick-name" placeholder="Add a bad habit" maxlength="40" style="margin-bottom:0;flex:1;font-size:12px">
     </div>
     <button class="btn ba" style="margin-top:6px;width:100%" onclick="quickAddBadHabit()">+ Add</button>`;
@@ -773,24 +901,16 @@ function quickAddBadHabit(){
 
 
 function addTask(sid,text,type){
-  if(type==='base'){const s=getSubjs();const f=s.find(s=>s.id===sid);if(f){f.tasks.push({text});setSubjs(s);}}
+  if(type==='base'){const s=getSubjs();const f=s.find(s=>s.id===sid);if(f){(f.tasks=f.tasks||[]).push({text});setSubjs(s);renderSList();}}
   else if(type==='today'){const d=getDD();d.extras=[...(d.extras||[]),{subjectId:sid,text}];setDD(d);}
-  else if(type==='tmr'){const t=getTmr();t.push({subjectId:sid,text});setTmr(t);renderTmr();return;}
+  else if(type==='tmr'){const t=getTmr();t.push({subjectId:sid,text});setTmr(t);renderTmr();sysAlert('Queued for tomorrow.');return;}
   refreshSavedToday();renderBoard();renderCard();refreshStatsIfActive();
 }
 
 function delTask(sid,idx,type){
+  editTask=null;
   if(type==='r'){
-    const s=getSubjs();const f=s.find(s=>s.id===sid);if(!f)return;
-    f.tasks.splice(idx,1);setSubjs(s);
-    const d=getDD();const nc={};
-    Object.keys(d.checks).forEach(k=>{
-      const[a,t,i2]=[...k.split(':')];
-      if(a!==sid||t!=='r'){nc[k]=d.checks[k];return;}
-      const ki=parseInt(i2);
-      if(ki<idx)nc[k]=d.checks[k];else if(ki>idx)nc[sid+':r:'+(ki-1)]=d.checks[k];
-    });
-    d.checks=nc;setDD(d);
+    editBase(rows=>{const l=rows.get(sid);if(l)l.splice(idx,1);});renderSList();
   }else if(type==='e'){
     const d=getDD();const allE=d.extras||[];
     // Collect this subject's extras in order, with their old check-state, then drop idx and re-key sequentially.
@@ -808,7 +928,7 @@ function delTask(sid,idx,type){
       const pos=subjExtras.findIndex(se=>se.i===localIdxAll);
       return !(e.subjectId===sid&&pos===idx);
     });
-    d.checks=nc;setDD(d);
+    d.checks=nc;setDD(d);nuSkip.clear();
   }
   refreshSavedToday();renderBoard();renderCard();refreshStatsIfActive();
 }
@@ -824,6 +944,7 @@ function addNoteEntry(){
   log.push({t:new Date().toTimeString().slice(0,5),text});
   setNoteLog(log);
   ta.value='';
+  sysAlert('Log entry saved. See History for all entries.');
 }
 
 // date defaults to TODAY; also keeps a saved history record's snapshot in sync if that day was already closed
@@ -863,7 +984,7 @@ function subjectBreakdownToday(){
   const subjs=getSubjs(),d=getDD();
   return subjs.filter(s=>s.active).map(s=>{
     let done=0,total=0;
-    (s.tasks||[]).forEach((_,i)=>{total++;if(d.checks[s.id+':r:'+i])done++;});
+    dueIdx(s).forEach(i=>{total++;if(d.checks[s.id+':r:'+i])done++;});
     (d.extras||[]).filter(e=>e.subjectId===s.id).forEach((_,i)=>{total++;if(d.checks[s.id+':e:'+i])done++;});
     return{id:s.id,name:s.name,color:s.color,done,total};
   }).filter(s=>s.total>0);
@@ -889,14 +1010,19 @@ function saveDay(){
   // Only days with real activity extend the streak — a 0-done day shouldn't count, to stay
   // consistent with autoCommitPastDays (which already enforces this for auto-recovered days).
   if(done>0){
-    const yest=dayBefore(TODAY);
     const last=getLast();
-    if(last===yest)_s('hs:streak',getStreak()+1);else if(last!==TODAY)_s('hs:streak',1);
+    if(streakContinues(last,TODAY))_s('hs:streak',getStreak()+1);else if(last!==TODAY)_s('hs:streak',1);
     _ss('hs:last',TODAY);
   }
   const btn=document.getElementById('sbtn');
   btn.textContent='✓ Day saved';btn.className='btn bp ok';
   setTimeout(()=>{btn.textContent='Save & close day';btn.className='btn bp';},2500);
+  if(window.hsBanner){const p=tot?done/tot:0,sk=getStreak(),tail=sk>1?' · '+sk+' day streak':'';
+    if(!tot)hsBanner('DAY SAVED','Rest day'+tail);
+    else if(p>=1)hsBanner('PERFECT DAY',done+'/'+tot+' quests'+tail,'gold');
+    else if(p>=.6)hsBanner('DAY CLEARED',done+'/'+tot+' quests'+tail,'green');
+    else if(done)hsBanner('DAY SURVIVED',done+'/'+tot+' quests. Tomorrow, more.');
+    else hsBanner('ZERO QUESTS','The System is disappointed','red');}
   renderCard();refreshStatsIfActive();
 }
 
@@ -904,7 +1030,7 @@ async function markAllDone(){
   if(!(await sysConfirm('Mark every remaining task as complete and save the day? This cannot be undone.')))return;
   const s=getSubjs(),d=getDD();
   s.filter(s=>s.active).forEach(s=>{
-    (s.tasks||[]).forEach((_,i)=>{d.checks[s.id+':r:'+i]=true;});
+    dueIdx(s).forEach(i=>{d.checks[s.id+':r:'+i]=true;});
     (d.extras||[]).filter(e=>e.subjectId===s.id).forEach((_,i)=>{d.checks[s.id+':e:'+i]=true;});
   });
   setDD(d);renderBoard();renderCard();saveDay();
@@ -917,6 +1043,7 @@ function loadCfgForm(){
   document.getElementById('ci-sub2').value=c.subtitle||'';
   document.getElementById('ci-xptask').value=c.xpPerTask??25;
   document.getElementById('ci-xpbad').value=c.xpPerBadHabit??15;
+  document.getElementById('ci-fx').value=['full','calm','off'].includes(c.fx)?c.fx:'full';
 }
 
 function saveCfg(){
@@ -925,9 +1052,10 @@ function saveCfg(){
   c.subtitle=document.getElementById('ci-sub2').value.trim()||c.subtitle;
   const xt=parseInt(document.getElementById('ci-xptask').value,10);
   const xb=parseInt(document.getElementById('ci-xpbad').value,10);
-  if(!isNaN(xt)&&xt>0)c.xpPerTask=xt;
-  if(!isNaN(xb)&&xb>=0)c.xpPerBadHabit=xb;
-  setCfg(c);renderCard();renderBadHabits();sysAlert('Saved.');
+  if(!isNaN(xt)&&xt>0)c.xpPerTask=Math.min(1000,xt);
+  if(!isNaN(xb)&&xb>=0)c.xpPerBadHabit=Math.min(1000,xb);
+  c.fx=document.getElementById('ci-fx').value;
+  setCfg(c);refreshSavedToday();loadCfgForm();renderCard();renderBoard();renderBadHabits();sysAlert('Saved.');
 }
 
 function renderSList(){
@@ -937,7 +1065,7 @@ function renderSList(){
     const row=mk('div','sjr');
     row.innerHTML=`<div class="dot" style="background:${s.color};width:10px;height:10px"></div>
       <span class="sjn" style="color:${s.active?'var(--text)':'var(--text3)'}">${x(s.name)}</span>
-      <span class="sjc">${(s.tasks||[]).length} base tasks</span>`;
+      <span class="sjc">${(s.tasks||[]).length} task${(s.tasks||[]).length===1?'':'s'}</span>`;
     const tg=mk('button','tgl '+(s.active?'on':'off'));tg.title=s.active?'Seal (deactivate)':'Activate';tg.onclick=()=>toggleActive(s.id);
     const eb=mk('button','ib');eb.textContent='Edit';eb.onclick=()=>startEdit(s.id);
     const db=mk('button','ib d');db.textContent='Del';db.onclick=()=>delSubj(s.id);
@@ -957,7 +1085,7 @@ function renderSList(){
         </select>
         <label class="il">Warning message (optional)</label>
         <input type="text" class="inf" id="ei-w" value="${x(s.warning||'')}" placeholder="Shown on the card" maxlength="120">
-        <div style="display:flex;gap:8px"><button class="btn bp" onclick="saveEdit('${s.id}')">Save</button><button class="ib" onclick="cancelEdit()">Cancel</button></div>`;
+        <div style="display:flex;gap:8px"><button class="btn bp" onclick="saveEdit('${s.id}')">Save</button><button class="ib" onclick="cancelEdit()">Cancel</button><span style="flex:1"></span><button class="ib" title="Move up" aria-label="Move up" onclick="moveSubj('${s.id}',-1)">↑</button><button class="ib" title="Move down" aria-label="Move down" onclick="moveSubj('${s.id}',1)">↓</button></div>`;
       wrap.appendChild(ep);
     }
     list.appendChild(wrap);
@@ -966,7 +1094,8 @@ function renderSList(){
   if(nsw)nsw.innerHTML=COLORS.map(c=>`<div class="sw${c===nsColor?' sel':''}" style="background:${c}" onclick="pickNC(this,'${c}')"></div>`).join('');
 }
 
-function toggleActive(id){const s=getSubjs();const f=s.find(s=>s.id===id);if(f){f.active=!f.active;setSubjs(s);}renderSList();renderBoard();renderCard();renderSealed();}
+function toggleActive(id){const s=getSubjs();const f=s.find(s=>s.id===id);if(f){f.active=!f.active;setSubjs(s);refreshSavedToday();}renderSList();renderBoard();renderCard();renderSealed();}
+function moveSubj(id,by){const s=getSubjs(),i=s.findIndex(z=>z.id===id),j=i+by;if(i<0||j<0||j>=s.length)return;[s[i],s[j]]=[s[j],s[i]];setSubjs(s);renderSList();renderBoard();}
 function startEdit(id){editId=id;editClr=null;renderSList();}
 function cancelEdit(){editId=null;editClr=null;renderSList();}
 function pickEC(el,c){editClr=c;document.getElementById('ei-sw').querySelectorAll('.sw').forEach(s=>s.classList.remove('sel'));el.classList.add('sel');}
@@ -982,8 +1111,9 @@ function saveEdit(id){
 }
 
 async function delSubj(id){
-  if(!(await sysConfirm('Delete this subject? Base tasks go too. XP and history are safe.')))return;
-  setSubjs(getSubjs().filter(s=>s.id!==id));if(editId===id){editId=null;editClr=null;}
+  if(!(await sysConfirm('Delete this subject and its tasks?\n\nPast days keep their XP and history. Anything you ticked in it today is removed.')))return;
+  setSubjs(getSubjs().filter(s=>s.id!==id));setTmr(getTmr().filter(t=>t.subjectId!==id));renderTmr();
+  const d=getDD();d.extras=(d.extras||[]).filter(e=>e.subjectId!==id);Object.keys(d.checks).forEach(k=>{if(k.startsWith(id+':'))delete d.checks[k];});setDD(d);refreshSavedToday();if(editId===id){editId=null;editClr=null;}
   renderSList();renderBoard();renderCard();renderSealed();
 }
 
@@ -1011,7 +1141,7 @@ function renderHistory(){
   const el=document.getElementById('hl');
   const{done,tot,todXP}=stats();
   const todayRow={date:TODAY,done,total:tot,xp:todXP,live:true};
-  const prevDays=getHist().filter(h=>h.date!==TODAY).slice().reverse();
+  const prevDays=getHist().filter(h=>h.date!==TODAY).sort((p,q)=>q.date.localeCompare(p.date));
 
   let html=historyRowHtml(todayRow);
   if(prevDays.length){
@@ -1088,7 +1218,8 @@ function switchTab(btn,name){
 }
 
 function sysAlert(msg){
-  const t=document.createElement('div');t.className='sys-toast';t.textContent=String(msg);document.body.appendChild(t);
+  document.querySelectorAll('.sys-toast:not(.has-undo)').forEach(z=>z.remove());
+  const t=document.createElement('div');t.className='sys-toast msg';t.setAttribute('role','status');t.textContent=String(msg);document.body.appendChild(t);
   requestAnimationFrame(()=>t.classList.add('on'));setTimeout(()=>{t.classList.remove('on');setTimeout(()=>t.remove(),400);},4200);
 }
 function sysConfirm(msg){
@@ -1097,10 +1228,12 @@ function sysConfirm(msg){
     const b=document.createElement('div');b.className='sys-win';
     b.innerHTML='<div class="sys-wt">[ SYSTEM ]</div><div class="sys-wm"></div><div class="sys-wb"><button class="btn" data-v="0">Cancel</button><button class="btn bp" data-v="1">Confirm</button></div>';
     b.querySelector('.sys-wm').textContent=String(msg);o.appendChild(b);document.body.appendChild(o);
-    const done=v=>{o.remove();res(v);};
+    const back=document.activeElement,key=e=>{if(e.key==='Escape'){e.preventDefault();done(false);}};
+    const done=v=>{document.removeEventListener('keydown',key,true);o.remove();if(back&&back.isConnected&&back.focus)back.focus({preventScroll:true});res(v);};
+    document.addEventListener('keydown',key,true);b.setAttribute('role','alertdialog');b.setAttribute('aria-modal','true');
     o.onclick=e=>{if(e.target===o)done(false);};
     b.querySelectorAll('button').forEach(x=>x.onclick=()=>done(x.dataset.v==='1'));
-    b.querySelector('[data-v="1"]').focus();
+    b.querySelector(/reset|delete|clear|remove|replace/i.test(msg)?'[data-v="0"]':'[data-v="1"]').focus();
   });
 }
 const mk=(t,c)=>{const e=document.createElement(t);if(c)e.className=c;return e;};
@@ -1251,7 +1384,7 @@ function renderDreamSection(elId,title,getter,setter,key){
   const addLbl=mk('div','lbl');addLbl.textContent='Add new';addWrap.appendChild(addLbl);
 
   const iconRow=mk('div','dream-inp-row');
-  const iconInp=mk('input','icon-inp');iconInp.type='text';iconInp.placeholder='🌟';iconInp.maxLength=2;
+  const iconInp=mk('input','icon-inp');iconInp.type='text';iconInp.placeholder='🌟';iconInp.maxLength=8;
   const titleInp=mk('input','inf');titleInp.type='text';titleInp.placeholder='Title';titleInp.maxLength=80;titleInp.style.cssText='margin-bottom:0;flex:1';
   iconRow.appendChild(iconInp);iconRow.appendChild(titleInp);addWrap.appendChild(iconRow);
 
@@ -1306,7 +1439,7 @@ function renderQuotes(){
   const addLbl=mk('div','lbl');addLbl.textContent='Add new';addWrap.appendChild(addLbl);
 
   const iconRow=mk('div','dream-inp-row');
-  const iconInp=mk('input','icon-inp');iconInp.type='text';iconInp.placeholder='💬';iconInp.maxLength=2;
+  const iconInp=mk('input','icon-inp');iconInp.type='text';iconInp.placeholder='💬';iconInp.maxLength=8;
   const quoteInp=mk('input','inf');quoteInp.type='text';quoteInp.placeholder='Quote';quoteInp.maxLength=220;quoteInp.style.cssText='margin-bottom:0;flex:1';
   iconRow.appendChild(iconInp);iconRow.appendChild(quoteInp);addWrap.appendChild(iconRow);
 
@@ -1401,7 +1534,7 @@ function renderDeadlines(){
   const addLbl=mk('div','lbl');addLbl.textContent='Add new';addWrap.appendChild(addLbl);
 
   const row1=mk('div','dream-inp-row');
-  const iconInp=mk('input','icon-inp');iconInp.type='text';iconInp.placeholder='⏳';iconInp.maxLength=2;
+  const iconInp=mk('input','icon-inp');iconInp.type='text';iconInp.placeholder='⏳';iconInp.maxLength=8;
   const labelInp=mk('input','inf');labelInp.type='text';labelInp.placeholder='e.g. Final Exam';labelInp.maxLength=60;labelInp.style.cssText='margin-bottom:0;flex:1';
   row1.appendChild(iconInp);row1.appendChild(labelInp);addWrap.appendChild(row1);
 
@@ -1459,7 +1592,7 @@ function renderBadHabitSettings(){
     del.onclick=async ()=>{
       if(!(await sysConfirm('Remove "'+h.name+'"? Past history entries that already mention it are kept.')))return;
       setBadHabits(getBadHabits().filter(x=>x.id!==h.id));
-      const checked=getBadChecks().filter(id=>id!==h.id);setBadChecks(checked);
+      const checked=getBadChecks().filter(id=>id!==h.id);setBadChecks(checked);refreshSavedToday();
       renderBadHabitSettings();renderBadHabits();renderCard();
     };
     row.appendChild(del);
@@ -1470,7 +1603,7 @@ function renderBadHabitSettings(){
   const addLbl=mk('div','lbl');addLbl.textContent='Add new';addWrap.appendChild(addLbl);
 
   const row1=mk('div','dream-inp-row');
-  const iconInp=mk('input','icon-inp');iconInp.type='text';iconInp.placeholder='⚠️';iconInp.maxLength=2;
+  const iconInp=mk('input','icon-inp');iconInp.type='text';iconInp.placeholder='⚠️';iconInp.maxLength=8;
   const nameInp=mk('input','inf');nameInp.type='text';nameInp.placeholder='e.g. Doomscrolling';nameInp.maxLength=40;nameInp.style.cssText='margin-bottom:0;flex:1';
   row1.appendChild(iconInp);row1.appendChild(nameInp);addWrap.appendChild(row1);
 
@@ -1560,7 +1693,7 @@ function renderHeatmap(){
 
   const vw=(typeof window!=='undefined'&&window.innerWidth)?window.innerWidth:9999;
   const cell=vw<420?7:vw<820?9:11,gap=vw<420?2:3,step=cell+gap;
-  const weeks=Math.ceil(((end-start)/86400000+1)/7);
+  const weeks=Math.ceil((Math.round((end-start)/86400000)+1)/7);
   const w=weeks*step+30,h=7*step+20;
 
   const purples=['rgba(255,255,255,.05)','rgba(139,92,246,.28)','rgba(139,92,246,.5)','rgba(139,92,246,.72)','#8B5CF6'];
@@ -1572,7 +1705,7 @@ function renderHeatmap(){
   for(let day=new Date(start);day<=end;day.setDate(day.getDate()+1)){
     const ds=localDateStr(day);
     const dow=day.getDay();
-    const weekIdx=Math.floor((day-start)/86400000/7);
+    const weekIdx=Math.floor(Math.round((day-start)/86400000)/7); // round: clock changes make some days 23 h
     const cx=30+weekIdx*step,cy=10+dow*step;
     const rec=map[ds];
     let fill=purples[0],tip=`${ds}: no data`;
@@ -1632,7 +1765,7 @@ function renderXPChart(){
   const hist=getHist().filter(h=>h.date!==TODAY).sort((a,b)=>a.date.localeCompare(b.date));
   const{totXP}=stats();
   let cum=0;
-  const cumPoints=hist.map(h=>{cum=Math.max(0,cum+(h.xp||0));return{date:h.date,xp:cum};}); // floor matches how the real total is computed elsewhere
+  const cumPoints=hist.map(h=>{cum+=h.xp||0;return{date:h.date,xp:Math.max(0,cum)};}); // same sum as stats(): only the shown total stops at 0
   cumPoints.push({date:TODAY,xp:totXP});
 
   if(cumPoints.length<2){

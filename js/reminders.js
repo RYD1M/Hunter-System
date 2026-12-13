@@ -40,7 +40,7 @@ function todaysEvents(){
     const s=stats();return s.done+'/'+s.tot+' quests done. Write your log and press Save & close day.';}});
   if(r.nudgeOn)ev.push({id:'nudge',when:at(r.nudgeAt),title:'Critical quests waiting',dyn:()=>{
     const d=getDD(),left=getSubjs().filter(s=>s.active&&s.priority==='CRITICAL').filter(s=>{
-      const n=(s.tasks||[]).length;let done=0;for(let i=0;i<n;i++)if(d.checks[s.id+':r:'+i])done++;return n>0&&done===0;});
+      const due=dueIdx(s);return due.length>0&&!due.some(i=>d.checks[s.id+':r:'+i]);});
     return left.length?'Still untouched today: '+left.map(s=>s.name).join(', '):null;}});
   return ev;
 }

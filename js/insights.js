@@ -20,7 +20,9 @@ function computeInsights(){
     let streak=0;
     // today counts only once it's complete; otherwise start from yesterday
     let ds=TODAY;const tb=day(TODAY);if(!(tb&&tb.done>=tb.total))ds=shift(TODAY,-1);
-    for(let i=0;i<400;i++){const b=day(ds);if(b&&b.done>=b.total){streak++;ds=shift(ds,-1);}else break;}
+    for(let i=0;i<400;i++){const b=day(ds);if(b){if(b.done<b.total)break;streak++;}
+      else if(!s.tasks||!s.tasks.length||dueIdx(s,ds).length||ds<dates[0])break; // no record: only a planned day off keeps it going
+      ds=shift(ds,-1);}
     const last=weeks[3],prev=weeks[2];
     out.push({s,weeks,streak,last,prev,slip:last!==null&&prev!==null&&prev-last>=15});
   });

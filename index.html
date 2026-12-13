@@ -5,7 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Hunter System</title>
 <meta name="theme-color" content="#050b1a">
-<meta name="description" content="Daily quests, XP, streaks and roadmaps.">
+<meta name="description" content="Turn your daily tasks into quests. Earn XP, climb from E-Rank, keep your streak alive. Free, private, works offline.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Hunter System">
+<meta property="og:description" content="Turn your daily tasks into quests. Earn XP, climb from E-Rank, keep your streak alive. Free, private, works offline.">
+<meta property="og:url" content="https://ryd1m.github.io/Hunter-System/">
+<meta property="og:image" content="https://ryd1m.github.io/Hunter-System/icons/social-preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -13,7 +21,7 @@
 <link rel="icon" type="image/png" href="icons/favicon-64.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Inter:wght@400;500;600&family=Chakra+Petch:wght@400;500;600;700&family=Share+Tech+Mono&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=15.4.1">
+<link rel="stylesheet" href="css/app.css?v=16.0.0">
 </head>
 <body>
 <div class="app">
@@ -213,7 +221,7 @@
 
   <div class="card">
     <div class="stit">⚠️ Bad habits</div>
-    <div style="font-size:12px;color:var(--text3);margin-bottom:10px;line-height:1.6">Things you're trying to avoid. Check one off on the Today tab if it happened — it costs XP (never below 0 for the day) and can tint that day red on the Stats heatmap if it outweighs what you got done.</div>
+    <div style="font-size:12px;color:var(--text3);margin-bottom:10px;line-height:1.6">Things you're trying to avoid. Check one off on the Today tab if it happened — it costs XP. Today's number never shows below 0, but a bad enough day lowers your total. It can also tint that day red on the Stats heatmap if it outweighs what you got done.</div>
     <div id="badhabits-list"></div>
   </div>
 
@@ -227,6 +235,8 @@
     <input type="number" class="inf" id="ci-xptask" min="1" max="1000">
     <label class="il">XP penalty per bad habit</label>
     <input type="number" class="inf" id="ci-xpbad" min="0" max="1000">
+    <label class="il" for="ci-fx">System reactions</label>
+    <select class="slf" id="ci-fx"><option value="full">Full: messages, sparks and banners</option><option value="calm">Calm: messages only</option><option value="off">Off</option></select>
     <button class="btn bp" onclick="saveCfg()">Save profile</button>
   </div>
 
@@ -275,19 +285,19 @@
 </div>
 
 </div>
-<script src="js/prayer.js?v=15.4.1"></script>
-<script src="js/reminders.js?v=15.4.1"></script>
-<script src="js/insights.js?v=15.4.1"></script>
-<script src="js/setup.js?v=15.4.1"></script>
-<script src="js/app.js?v=15.4.1"></script>
+<script src="js/prayer.js?v=16.0.0"></script>
+<script src="js/reminders.js?v=16.0.0"></script>
+<script src="js/insights.js?v=16.0.0"></script>
+<script src="js/setup.js?v=16.0.0"></script>
+<script src="js/app.js?v=16.0.0"></script>
 
 <canvas id="fx"></canvas>
-<script src="js/fx.js?v=15.4.1"></script>
+<script src="js/fx.js?v=16.0.0"></script>
 
-<script src="js/icons.js?v=15.4.1"></script>
+<script src="js/icons.js?v=16.0.0"></script>
 
-<script src="js/intro.js?v=15.4.1"></script>
-<script src="js/pwa.js?v=15.4.1"></script>
+<script src="js/intro.js?v=16.0.0"></script>
+<script src="js/pwa.js?v=16.0.0"></script>
 
 </body>
 </html>

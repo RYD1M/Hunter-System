@@ -1,6 +1,6 @@
 // Hunter System service worker: works offline, updates in the background.
 // When app files change, bump VERSION here and the ?v= numbers in index.html.
-const VERSION='hunter-v15.4.1';
+const VERSION='hunter-v16.0.0';
 const SHELL=['./','index.html','css/app.css','js/prayer.js','js/reminders.js','js/insights.js','js/setup.js','js/app.js','js/fx.js','js/icons.js','js/intro.js','js/pwa.js',
   'manifest.webmanifest','icons/icon-192.png','icons/icon-512.png','icons/icon-maskable-512.png','icons/favicon-64.png'];
 const FONT_CACHE='hunter-fonts';

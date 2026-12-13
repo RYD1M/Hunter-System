@@ -8,6 +8,8 @@ const PRIOS=['CRITICAL','HIGH','KEEP_ALIVE','NORMAL'];
 const arr=v=>Array.isArray(v)?v:[];
 const str=(v,n)=>(typeof v==='string'||typeof v==='number')?String(v).trim().slice(0,n):'';
 const same=(a,b)=>String(a).trim().toLowerCase()===String(b).trim().toLowerCase();
+// "days" may be names or numbers: ["Mon","Wed"] or [1,3]. All seven, or none, means every day.
+const dayList=v=>{const d=[...new Set(arr(v).map(z=>typeof z==='number'?z:DAY_N.findIndex(n=>str(z,20).toLowerCase().startsWith(n.toLowerCase()))).filter(z=>Number.isInteger(z)&&z>=0&&z<7))].sort();return d.length&&d.length<7?d:null;};
 const isDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&!isNaN(new Date(v+'T12:00:00'));
 const hex=v=>/^#[0-9a-f]{6}$/i.test(v||'')?v:'';
 let seq=0;const uid=p=>p+Date.now().toString(36)+(seq++).toString(36)+Math.random().toString(36).slice(2,5);
@@ -18,7 +20,7 @@ function starter(){
   return{
     app:'hunter-setup',
     subjects:[
-      {name:'Health',priority:'CRITICAL',color:'#10B981',tasks:['Walk or exercise for 20 minutes','Drink 8 glasses of water','In bed on time']},
+      {name:'Health',priority:'CRITICAL',color:'#10B981',tasks:['Drink 8 glasses of water','In bed on time','Walk for 20 minutes',{text:'Workout',days:['Mon','Wed','Fri']}]},
       {name:'Study or Work',priority:'CRITICAL',color:'#3B82F6',tasks:['One focused hour, phone away','Finish the most important task of the day']},
       {name:'Learn a Skill',priority:'HIGH',color:'#8B5CF6',tasks:['Practise for 30 minutes','Write one line about what I learned']},
       {name:'Reading',priority:'NORMAL',color:'#F59E0B',tasks:['Read 10 pages']},
@@ -55,7 +57,7 @@ function plan(o){
   const color=(v,i)=>hex(v)||COLORS[i%COLORS.length];
   arr(o.subjects).slice(0,20).forEach(s=>{
     const name=str(s&&s.name,40);if(!name)return;
-    const tasks=arr(s.tasks).map(t=>str(t&&typeof t==='object'?t.text||t.name:t,160)).filter(Boolean).slice(0,20);
+    const tasks=arr(s.tasks).map(t=>({text:str(t&&typeof t==='object'?t.text||t.name:t,160),days:dayList(t&&t.days)})).filter(t=>t.text).slice(0,20);
     let f=subjs.find(z=>same(z.name,name));
     if(!f){
       const p=str(s.priority,20).toUpperCase().replace(/[ -]/g,'_');
@@ -63,7 +65,7 @@ function plan(o){
       subjs.push(f);n.subjects++;
     }
     f.tasks=f.tasks||[];
-    tasks.forEach(t=>{if(!f.tasks.some(z=>same(z.text,t))){f.tasks.push({text:t});n.tasks++;}});
+    tasks.forEach(t=>{if(!f.tasks.some(z=>same(z.text,t.text))){f.tasks.push(t.days?t:{text:t.text});n.tasks++;}});
   });
   arr(o.roadmaps).slice(0,20).forEach(r=>{
     const name=str(r&&r.name,60);if(!name)return;
@@ -100,7 +102,7 @@ window.hsLoadSetup=async function(text){
   if(Object.keys(o).some(k=>k.startsWith('hs:'))){sysAlert('That is a full backup, not a setup. Use "Import backup" in Settings, Your data.');return false;}
   if(!isSetup(o)){sysAlert('No subjects or roadmaps found in that file. Start from the template.');return false;}
   const{n,save}=plan(o),L=[],add=(c,one,many)=>{if(c)L.push('• '+c+' '+(c===1?one:many));};
-  add(n.subjects,'subject','subjects');add(n.tasks,'daily task','daily tasks');add(n.roadmaps,'roadmap','roadmaps');add(n.topics,'roadmap topic','roadmap topics');
+  add(n.subjects,'subject','subjects');add(n.tasks,'task','tasks');add(n.roadmaps,'roadmap','roadmaps');add(n.topics,'roadmap topic','roadmap topics');
   add(n.badHabits,'bad habit','bad habits');add(n.deadlines,'deadline','deadlines');add(n.goals,'goal','goals');add(n.dreams,'dream','dreams');
   if(!L.length){sysAlert('Nothing new to add: you already have everything in that setup.');return false;}
   if(!(await sysConfirm('Add this to your app?\n\n'+L.join('\n')+'\n\nYour XP, history and existing tasks stay as they are.')))return false;
