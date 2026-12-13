@@ -90,9 +90,7 @@ function updatePrayerTasks(){
     const p=by[KEY[m[1].toLowerCase()]];const nt=p.label+' at '+p.text;if(t.text!==nt){t.text=nt;changed=true;}});
   // An old hand-written note like "times are approximate..." is no longer true once times are calculated.
   if(f.warning&&/approximate|edit them in settings/i.test(f.warning)){f.warning='Times update automatically every day (Settings, Prayer times).';changed=true;}
-  // Written without a new "changed" time: this is calculated, so it must never outrank a real
-  // edit to your subjects made on another device.
-  if(changed)try{localStorage.setItem('hs:subjs',JSON.stringify(subjs));}catch{}
+  if(changed)setSubjs(subjs);
   return changed;
 }
 window.updatePrayerTasks=updatePrayerTasks;

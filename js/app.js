@@ -146,8 +146,8 @@ function _storageFailWarn(){
   _storageWarned=true;
   sysAlert('⚠️ Could not save — your browser storage may be full. Recent changes might not have been saved. Export a backup now if you can, and consider clearing old data.');
 }
-const _s=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));window.hsTouch&&hsTouch(k);}catch{_storageFailWarn();}};
-const _ss=(k,v)=>{try{localStorage.setItem(k,v);window.hsTouch&&hsTouch(k);}catch{_storageFailWarn();}};
+const _s=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch{_storageFailWarn();}};
+const _ss=(k,v)=>{try{localStorage.setItem(k,v);}catch{_storageFailWarn();}};
 const _gs=(k,fb)=>{try{return localStorage.getItem(k)||fb;}catch{return fb;}};
 
 const getCfg=()=>_g('hs:cfg',DEFAULT_CFG);
@@ -295,7 +295,6 @@ async function importData(input){
         sysAlert('Import failed — browser storage is probably full. Your previous data was put back; nothing changed.');
         input.value='';return;
       }
-      try{localStorage.setItem('hsync:force','1');}catch{} // the backup becomes the copy on every device
       sysAlert('Backup loaded successfully. Reloading...');
       setTimeout(()=>location.reload(),900);
     }catch{sysAlert('Could not read file. Make sure it\'s a valid Hunter System .json backup.');input.value='';}
@@ -305,9 +304,8 @@ async function importData(input){
 
 // Reset everything
 async function resetAll(){
-  if(!(await sysConfirm('RESET EVERYTHING?\n\nThis deletes all XP, rank, history, subjects, tasks, streak, and notes.'+(localStorage.getItem('hsync:token')?'\n\nSync is on, so your other devices will be cleared too.':'')+'\n\nExport a backup first if you want to recover later.\n\nCannot be undone.')))return;
+  if(!(await sysConfirm('RESET EVERYTHING?\n\nThis deletes all XP, rank, history, subjects, tasks, streak, and notes.\n\nExport a backup first if you want to recover later.\n\nCannot be undone.')))return;
   getAllHsKeys().forEach(k=>localStorage.removeItem(k));
-  try{localStorage.setItem('hsync:force','1');}catch{}
   sysAlert('All data cleared. Reloading...');
   location.reload();
 }
@@ -414,6 +412,8 @@ function checkStreakGap(){
 }
 
 function init(){
+  // Device sync was removed in v15.3: erase the GitHub token and state it kept in this browser.
+  try{Object.keys(localStorage).filter(k=>k.startsWith('hsync:')).forEach(k=>localStorage.removeItem(k));}catch{}
   migrateLegacyNotes();
   migrateLegacyDeadline();
   // Guarantee today leaves a trace the moment the app opens, even with zero interaction —
@@ -556,7 +556,7 @@ function renderBoard(){
   if(!active.length){
     board.innerHTML=subjs.length
       ?'<div style="color:var(--text3);font-size:13px;padding:1rem 0 .5rem">No active subjects. Go to <strong style="color:var(--text2)">Settings → Subjects</strong> to add or activate some.</div>'
-      :'<div class="card"><div class="stit">Welcome, Hunter</div><div class="sync-st">Your board is empty. Start with a ready-made setup and change it as you go, or build your own from scratch.</div><div class="sync-row"><button class="btn bp" onclick="hsLoadStarter()">Use the starter setup</button><button class="btn ba" onclick="openSetupGuide()">Make my own</button></div></div>';
+      :'<div class="card"><div class="stit">Welcome, Hunter</div><div class="info-txt">Your board is empty. Start with a ready-made setup and change it as you go, or build your own from scratch.</div><div class="btn-row"><button class="btn bp" onclick="hsLoadStarter()">Use the starter setup</button><button class="btn ba" onclick="openSetupGuide()">Make my own</button></div></div>';
     renderNextUp(null,false);return;
   }
   const info=new Map(active.map(s=>[s.id,subjInfo(s,d)]));
@@ -680,8 +680,7 @@ function offerUndo(label,snap){
   undoFn=()=>{
     snap.forEach(([k,v])=>{try{
       if(localStorage.getItem(k)===v)return;
-      if(v===null&&k.startsWith('hs:bad:'))v='[]'; // an empty list syncs; a missing key would be restored from the cloud
-      v===null?localStorage.removeItem(k):localStorage.setItem(k,v);window.hsTouch&&hsTouch(k);
+      v===null?localStorage.removeItem(k):localStorage.setItem(k,v);
     }catch{}});
     refreshSavedToday();undoFn=null;t.remove();
     renderBoard();renderCard();renderBadHabits();renderSList();renderSealed();refreshStatsIfActive();
@@ -1083,7 +1082,7 @@ function switchTab(btn,name){
     if(scrollY>y)scrollTo({top:Math.max(0,y),behavior:'instant'});}
   if(name==='history')renderHistory();
   if(name==='stats')renderStats();
-  if(name==='settings'){loadCfgForm();renderSList();renderDeadlines();renderBadHabitSettings();window.renderSyncCard&&renderSyncCard();window.renderPrayerSettings&&renderPrayerSettings();window.renderRemindSettings&&renderRemindSettings();window.showInstall&&showInstall();}
+  if(name==='settings'){loadCfgForm();renderSList();renderDeadlines();renderBadHabitSettings();window.renderPrayerSettings&&renderPrayerSettings();window.renderRemindSettings&&renderRemindSettings();window.showInstall&&showInstall();}
   if(name==='dreams')renderDreams();
   if(name==='roadmap')renderRoadmap();
 }
@@ -1817,7 +1816,7 @@ function renderSubjectBreakdown(){
   el.innerHTML=subjectHtml+(hasBadHabits?badHeading+cleanHtml+badHtml:'');
 }
 
-hsBoot(init);
+init();
 
 // v14: TODAY is fixed when the page loads. If the app stays open past midnight, reload so
 // the new day starts cleanly (an unsaved log line is kept on the day it was written).

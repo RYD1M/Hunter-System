@@ -1,7 +1,7 @@
 // Hunter System service worker: works offline, updates in the background.
 // Bump VERSION whenever app files change so phones pick up the new version.
-const VERSION='hunter-v15.2.0';
-const SHELL=['./','index.html','css/app.css','js/sync.js','js/prayer.js','js/reminders.js','js/insights.js','js/setup.js','js/app.js','js/fx.js','js/icons.js','js/intro.js','js/pwa.js',
+const VERSION='hunter-v15.3.0';
+const SHELL=['./','index.html','css/app.css','js/prayer.js','js/reminders.js','js/insights.js','js/setup.js','js/app.js','js/fx.js','js/icons.js','js/intro.js','js/pwa.js',
   'manifest.webmanifest','icons/icon-192.png','icons/icon-512.png','icons/icon-maskable-512.png','icons/favicon-64.png'];
 const FONT_CACHE='hunter-fonts';
 
@@ -14,8 +14,6 @@ self.addEventListener('activate',e=>{
 self.addEventListener('fetch',e=>{
   const u=new URL(e.request.url);
   if(e.request.method!=='GET')return;
-  // Sync traffic always goes to the network.
-  if(u.hostname==='api.github.com'||u.hostname.endsWith('githubusercontent.com'))return;
   // Fonts: use the saved copy, refresh it in the background.
   if(u.hostname==='fonts.googleapis.com'||u.hostname==='fonts.gstatic.com'){
     e.respondWith(caches.open(FONT_CACHE).then(async c=>{

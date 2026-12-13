@@ -8,7 +8,7 @@
 const DEF={prayers:true,before:10,closeOn:true,closeAt:'22:30',nudgeOn:true,nudgeAt:'18:00'};
 const getR=()=>({...DEF,..._g('hs:remind',{})});
 const setR=v=>_s('hs:remind',v);
-const firedKey=()=>'hsr:fired:'+TODAY; // device-only (not synced, not exported)
+const firedKey=()=>'hsr:fired:'+TODAY; // not exported in backups
 const fired=()=>{try{return JSON.parse(localStorage.getItem(firedKey())||'[]');}catch{return[];}};
 const markFired=id=>{try{const f=fired();f.push(id);localStorage.setItem(firedKey(),JSON.stringify(f));}catch{}};
 const at=(hhmm)=>{const[h,m]=String(hhmm||'').split(':').map(Number);const d=new Date(TODAY+'T00:00:00');d.setHours(h||0,m||0,0,0);return d;};
@@ -91,13 +91,13 @@ window.renderRemindSettings=function(){
     :perm==='denied'?'<span class="err">Notifications are blocked. Allow them for this site in your browser settings.</span>'
     :perm==='unsupported'?'<span class="err">This browser cannot show notifications. Use the calendar export below.</span>'
     :'Notifications are not turned on for this device yet.';
-  el.innerHTML='<div class="sync-st">'+permTxt+'</div>'
+  el.innerHTML='<div class="info-txt">'+permTxt+'</div>'
     +(perm==='default'?'<button class="btn bp" id="rm-perm" style="margin-bottom:12px">Turn on notifications</button>':'')
     +'<label class="pt-tog"><input type="checkbox" id="rm-p"'+(r.prayers?' checked':'')+'> Prayer reminders, <input class="inf rm-min" type="number" id="rm-before" min="0" max="60" value="'+(+r.before)+'"> minutes before</label>'
     +'<label class="pt-tog"><input type="checkbox" id="rm-c"'+(r.closeOn?' checked':'')+'> "Close your day" at <input class="inf rm-time" type="time" id="rm-cat" value="'+x(r.closeAt)+'"></label>'
     +'<label class="pt-tog"><input type="checkbox" id="rm-n"'+(r.nudgeOn?' checked':'')+'> If a Critical subject is untouched, remind me at <input class="inf rm-time" type="time" id="rm-nat" value="'+x(r.nudgeAt)+'"></label>'
-    +'<div class="sync-row" style="margin-top:6px"><button class="btn bp" id="rm-save">Save reminders</button><button class="btn" id="rm-test">Send a test</button></div>'
-    +'<div class="sync-st" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)"><b>Alarms when the app is closed:</b> phones stop web apps in the background, so these reminders only fire while the app is open or recently used. '
+    +'<div class="btn-row" style="margin-top:6px"><button class="btn bp" id="rm-save">Save reminders</button><button class="btn" id="rm-test">Send a test</button></div>'
+    +'<div class="info-txt" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)"><b>Alarms when the app is closed:</b> phones stop web apps in the background, so these reminders only fire while the app is open or recently used. '
     +'For alarms you can rely on, add them to your calendar: the file has the next 30 days of prayer times plus the daily close-day reminder. '
     +'On a phone, import it through Google Calendar on the web (Settings, Import) or open it with your calendar app.</div>'
     +'<button class="btn" id="rm-ics">Download calendar file (.ics)</button>';

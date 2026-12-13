@@ -125,9 +125,9 @@ window.hsLoadStarter=()=>hsLoadSetup(JSON.stringify(starter()));
 
 (window.HS_HOOKS=window.HS_HOOKS||[]).push(()=>{
   const el=document.getElementById('setup-body');if(!el)return;
-  el.innerHTML='<div class="sync-st">Load a ready-made starter setup and change it to fit you, or write your own in a file: subjects, daily tasks, roadmaps, bad habits, deadlines and goals.</div>'
-    +'<div class="sync-row"><button class="btn bp" id="setup-starter">Use the starter setup</button><button class="btn ba" id="setup-dl">Download as .json</button><label class="file-label">Upload my setup<input type="file" accept=".json,application/json" id="setup-file"></label></div>'
-    +'<div class="sync-st" style="margin-bottom:0">To make your own: download the file, edit it in any text editor, then upload it. You see what will be added before anything changes, and your XP and history are kept.</div>';
+  el.innerHTML='<div class="info-txt">Load a ready-made starter setup and change it to fit you, or write your own in a file: subjects, daily tasks, roadmaps, bad habits, deadlines and goals.</div>'
+    +'<div class="btn-row"><button class="btn bp" id="setup-starter">Use the starter setup</button><button class="btn ba" id="setup-dl">Download as .json</button><label class="file-label">Upload my setup<input type="file" accept=".json,application/json" id="setup-file"></label></div>'
+    +'<div class="info-txt" style="margin-bottom:0">To make your own: download the file, edit it in any text editor, then upload it. You see what will be added before anything changes, and your XP and history are kept.</div>';
   document.getElementById('setup-starter').onclick=hsLoadStarter;
   document.getElementById('setup-dl').onclick=downloadTemplate;
   document.getElementById('setup-file').onchange=async e=>{const f=e.target.files[0];if(!f)return;

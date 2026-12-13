@@ -26,7 +26,7 @@ addEventListener('appinstalled',()=>{deferred=null;showInstall();});
 function showInstall(){
   const el=document.getElementById('install-slot');if(!el)return;
   if(!deferred){el.innerHTML='';return;}
-  el.innerHTML='<div class="sync-row" style="margin-top:10px"><button class="btn bp" id="inst-btn">Install as an app</button><span class="pt-note">Adds Hunter System to your home screen / Start menu.</span></div>';
+  el.innerHTML='<div class="btn-row" style="margin-top:10px"><button class="btn bp" id="inst-btn">Install as an app</button><span class="pt-note">Adds Hunter System to your home screen / Start menu.</span></div>';
   document.getElementById('inst-btn').onclick=async()=>{deferred.prompt();try{await deferred.userChoice;}catch{}deferred=null;showInstall();};
 }
 window.showInstall=showInstall;
