@@ -27,38 +27,45 @@ The app starts empty. Press **Use the starter setup** for a ready-made routine y
 
 Loading a setup only adds to what you have. XP and history are kept.
 
-## Files
+## How to get the most out of it
 
-| Path | What it does |
+**Set it up small.** Start with 3 to 5 subjects and about 10 tasks a day. A short list you finish beats a long one you avoid.
+
+**Write tasks you can clearly finish.** "Solve 1 problem" works better than "Study more". If you can't tell whether it's done, make it smaller.
+
+**Use priorities honestly.** Mark only what truly matters as Critical. Those tasks come first on the board, so you start with the important work.
+
+**Let the app do the repeating.** Daily tasks come back by themselves every morning. For things you don't do every day, press the pencil button and choose weekdays. A day with nothing planned won't break your streak.
+
+### Your day, in three steps
+
+1. **Morning:** open Today and look at **Next quest**. It shows one task at a time, so you don't have to decide what to do.
+2. **During the day:** press **Done** when you finish and **Skip** if it isn't the right moment. Add one-off things as today-only tasks.
+3. **Night:** write one line in the log, queue anything for tomorrow, then press **Save & close day**.
+
+### Once a week
+
+- Open **Stats** to see your weak days and any subject that is slipping.
+- If you keep skipping a task, make it smaller, move it to another day, or delete it.
+- Export a backup in **Settings**. Your data is only in your browser, so this is your safety copy.
+
+### Big goals
+
+Put large goals in **Roadmap** as small steps and work on one step at a time. Add a **deadline** for anything with a date, and the countdown shows on Today.
+
+### Faster on a computer
+
+| Key | Action |
 |---|---|
-| `index.html` | Page markup |
-| `css/app.css` | All styles (older layers marked `v4`, `v10`–`v15` in comments) |
-| `js/prayer.js` | Prayer time calculation, Prayers task updates, Today strip, settings |
-| `js/reminders.js` | Notifications, close-day / untouched-subject nudges, calendar (.ics) export |
-| `js/insights.js` | Stats → Patterns (weekdays, 4-week trend, streaks, slipping subjects) |
-| `js/setup.js` | The built-in starter setup, its .json template and the loader |
-| `js/app.js` | Core app: tasks, XP, ranks, history, stats, settings, roadmap, dreams |
-| `js/fx.js`, `js/icons.js`, `js/intro.js` | System reactions (messages are in `LINES`), particles, emoji → line icons, boot screen |
-| `js/pwa.js`, `sw.js`, `manifest.webmanifest` | Installable app + offline support |
-| `icons/` | App icons |
+| `1` to `6` | Switch tabs |
+| `D` | Mark the next quest done |
+| `S` | Skip it |
+| `N` | Write in the log |
+| `Ctrl` + `Z` | Undo, for a few seconds after a change |
 
-Script order matters: `prayer.js`, `reminders.js`, `insights.js` and `setup.js` load **before** `app.js`; they register start-up hooks in `window.HS_HOOKS`, which `app.js` runs at the end of `init()`.
+### Good to know
 
-## Run locally
-
-Opening `index.html` directly works, but install, offline mode and location need a web address. From this folder:
-
-```
-python -m http.server 8000
-```
-
-then open http://localhost:8000.
-
-## Publishing an update
-
-Change the files, bump the version in both `sw.js` (`VERSION`) and `index.html` (the `?v=` numbers), then commit and push. Installed copies download the new version in the background and offer a **Reload**.
-
-## Storage keys
-
-- `hs:*`: app data. These are exported in backups.
-- `hsr:*`: which reminders already fired today. Device-only.
+- **Install it** from your browser's menu to open it like a normal app, even offline.
+- **Reminders** work while the app is open or in the background. For alarms when it's closed, use the calendar export in Settings.
+- **Phone and computer don't sync.** To move your data, export a backup on one and import it on the other.
+- **Too many effects?** Change System reactions to Calm or Off in Settings.
