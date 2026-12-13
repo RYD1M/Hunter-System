@@ -517,3 +517,6 @@ html,body,.app{overflow-x:clip!important}
 .ins-streak{text-align:right;color:#fbbf24;font-family:var(--fl);font-weight:700}.ins-streak.zero{color:var(--text3)}
 .ins-empty{font-size:13px;color:var(--text3);padding:6px 0}
 @media(max-width:560px){.pt-offs{grid-template-columns:repeat(3,1fr)}.ins-row{grid-template-columns:minmax(0,1fr) 60px 40px 34px;gap:6px}}
+
+/* ══ v15.2: starter setup ══ */
+#setup-card{scroll-margin-top:72px}

@@ -1,0 +1,136 @@
+// ════════════════════════════════════════════════════════
+//  STARTER SETUP — the app ships empty. People can load a ready-made example,
+//  or download it as a JSON file, edit it into their own and upload it.
+//  Loading only ADDS: existing XP, history and tasks are kept.
+// ════════════════════════════════════════════════════════
+(()=>{
+const PRIOS=['CRITICAL','HIGH','KEEP_ALIVE','NORMAL'];
+const arr=v=>Array.isArray(v)?v:[];
+const str=(v,n)=>(typeof v==='string'||typeof v==='number')?String(v).trim().slice(0,n):'';
+const same=(a,b)=>String(a).trim().toLowerCase()===String(b).trim().toLowerCase();
+const isDate=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&!isNaN(new Date(v+'T12:00:00'));
+const hex=v=>/^#[0-9a-f]{6}$/i.test(v||'')?v:'';
+let seq=0;const uid=p=>p+Date.now().toString(36)+(seq++).toString(36)+Math.random().toString(36).slice(2,5);
+
+// The built-in example. Also the template people download, so it uses every feature once.
+function starter(){
+  const d=new Date(TODAY+'T12:00:00');d.setDate(d.getDate()+30);
+  return{
+    app:'hunter-setup',
+    subjects:[
+      {name:'Health',priority:'CRITICAL',color:'#10B981',tasks:['Walk or exercise for 20 minutes','Drink 8 glasses of water','In bed on time']},
+      {name:'Study or Work',priority:'CRITICAL',color:'#3B82F6',tasks:['One focused hour, phone away','Finish the most important task of the day']},
+      {name:'Learn a Skill',priority:'HIGH',color:'#8B5CF6',tasks:['Practise for 30 minutes','Write one line about what I learned']},
+      {name:'Reading',priority:'NORMAL',color:'#F59E0B',tasks:['Read 10 pages']},
+      {name:'Home and Life',priority:'NORMAL',color:'#06B6D4',tasks:['Tidy up for 10 minutes','Plan tomorrow']}
+    ],
+    roadmaps:[
+      {name:'My First Skill',color:'#22D3EE',note:'Rename this to anything you want to learn. Tap a topic\'s status to move it forward.',topics:[
+        {name:'Learn the basics',goal:'Explain it in simple words',source:'One beginner course or book'},
+        {name:'Practise every day',goal:'7 days of practice in a row'},
+        {name:'Make something small',goal:'Finish one tiny project',key:true},
+        {name:'Show it to someone',goal:'Get feedback and fix one thing'}
+      ]}
+    ],
+    badHabits:[{name:'Scrolling in bed',icon:'📱'},{name:'Slept too late',icon:'😴'}],
+    deadlines:[{label:'First 30 days',date:localDateStr(d),note:'Keep the streak alive'}],
+    goals:[{title:'Reach D-Rank',description:'Earn the first 500 XP',icon:'🏆'}],
+    dreams:[]
+  };
+}
+
+// Tolerates stray text around the JSON, such as a copied code block.
+function parse(text){
+  const a=text.indexOf('{'),b=text.lastIndexOf('}');
+  if(a<0||b<=a)return null;
+  try{const o=JSON.parse(text.slice(a,b+1));return o&&typeof o==='object'?o:null;}catch{return null;}
+}
+const isSetup=o=>!!o&&!Object.keys(o).some(k=>k.startsWith('hs:'))&&['subjects','roadmaps','badHabits','deadlines','goals','dreams'].some(k=>Array.isArray(o[k]));
+window.hsIsSetup=text=>isSetup(parse(text));
+
+// Works out everything that would be added, without saving anything yet.
+function plan(o){
+  const subjs=getSubjs(),R=getRM(),dls=getDeadlines(),bad=getBadHabits(),dreams=getDreams(),goals=getGoals();
+  const n={subjects:0,tasks:0,roadmaps:0,topics:0,badHabits:0,deadlines:0,goals:0,dreams:0};
+  const color=(v,i)=>hex(v)||COLORS[i%COLORS.length];
+  arr(o.subjects).slice(0,20).forEach(s=>{
+    const name=str(s&&s.name,40);if(!name)return;
+    const tasks=arr(s.tasks).map(t=>str(t&&typeof t==='object'?t.text||t.name:t,160)).filter(Boolean).slice(0,20);
+    let f=subjs.find(z=>same(z.name,name));
+    if(!f){
+      const p=str(s.priority,20).toUpperCase().replace(/[ -]/g,'_');
+      f={id:uid('s'),name,color:color(s.color,subjs.length),priority:PRIOS.includes(p)?p:'HIGH',active:true,warning:str(s.warning||s.note,120)||undefined,tasks:[]};
+      subjs.push(f);n.subjects++;
+    }
+    f.tasks=f.tasks||[];
+    tasks.forEach(t=>{if(!f.tasks.some(z=>same(z.text,t))){f.tasks.push({text:t});n.tasks++;}});
+  });
+  arr(o.roadmaps).slice(0,20).forEach(r=>{
+    const name=str(r&&r.name,60);if(!name)return;
+    let t=R.tracks.find(z=>same(z.name,name));
+    if(!t){t={id:uid('x'),name,color:color(r.color,R.tracks.length+1),note:str(r.note,300),topics:[]};
+      if(r.due&&isDate(r.due.date))t.due={upTo:Math.max(1,parseInt(r.due.upTo,10)||1),date:r.due.date};
+      R.tracks.push(t);n.roadmaps++;}
+    arr(r.topics).slice(0,60).forEach(p=>{
+      const nm=str(p&&typeof p==='object'?p.name:p,100);if(!nm||t.topics.some(z=>same(z.name,nm)))return;
+      t.topics.push({id:uid('x'),n:t.topics.length+1,name:nm,goal:str(p.goal,240),src:str(p.source||p.src,160),key:p.key===true,status:'todo',passedOn:null});n.topics++;
+    });
+  });
+  arr(o.badHabits).slice(0,20).forEach(h=>{const name=str(h&&typeof h==='object'?h.name:h,40);if(!name||bad.some(z=>same(z.name,name)))return;
+    bad.push({id:uid('bh_'),name,icon:str(h.icon,8)||'⚠️',color:COLORS[5]});n.badHabits++;});
+  arr(o.deadlines).slice(0,20).forEach(d=>{const label=str(d&&d.label,60),date=str(d&&d.date,10);if(!label||!isDate(date)||dls.some(z=>same(z.label,label)&&z.date===date))return;
+    dls.push({id:uid('dl_'),label,date,subtext:str(d.note||d.subtext,120),icon:str(d.icon,8)||'⏳',color:COLORS[3]});n.deadlines++;});
+  const cards=(src,list,k)=>arr(src).slice(0,20).forEach(g=>{const title=str(g&&typeof g==='object'?g.title||g.name:g,80);if(!title||list.some(z=>same(z.title,title)))return;
+    list.push({id:uid(k+'_'),icon:str(g.icon,8)||'🎯',title,desc:str(g.description||g.desc,200)});n[k]++;});
+  cards(o.goals,goals,'goals');cards(o.dreams,dreams,'dreams');
+  const save=()=>{
+    if(n.subjects||n.tasks)setSubjs(subjs);
+    if(n.roadmaps||n.topics)setRM(R);
+    if(n.badHabits)setBadHabits(bad);
+    if(n.deadlines)setDeadlines(dls);
+    if(n.goals)setGoals(goals);
+    if(n.dreams)setDreams(dreams);
+  };
+  return{n,save};
+}
+
+window.hsLoadSetup=async function(text){
+  const o=parse(text);
+  if(!o){sysAlert('That file is not valid JSON. Check for a missing comma, quote or bracket, or download the template again.');return false;}
+  if(Object.keys(o).some(k=>k.startsWith('hs:'))){sysAlert('That is a full backup, not a setup. Use "Import backup" in Settings, Your data.');return false;}
+  if(!isSetup(o)){sysAlert('No subjects or roadmaps found in that file. Start from the template.');return false;}
+  const{n,save}=plan(o),L=[],add=(c,one,many)=>{if(c)L.push('• '+c+' '+(c===1?one:many));};
+  add(n.subjects,'subject','subjects');add(n.tasks,'daily task','daily tasks');add(n.roadmaps,'roadmap','roadmaps');add(n.topics,'roadmap topic','roadmap topics');
+  add(n.badHabits,'bad habit','bad habits');add(n.deadlines,'deadline','deadlines');add(n.goals,'goal','goals');add(n.dreams,'dream','dreams');
+  if(!L.length){sysAlert('Nothing new to add: you already have everything in that setup.');return false;}
+  if(!(await sysConfirm('Add this to your app?\n\n'+L.join('\n')+'\n\nYour XP, history and existing tasks stay as they are.')))return false;
+  save();window.updatePrayerTasks&&updatePrayerTasks();refreshSavedToday();
+  renderCD();renderBoard();renderCard();renderSealed();renderBadHabits();window.renderPrayerStrip&&renderPrayerStrip();
+  document.querySelector('.tab').click();scrollTo(0,0);
+  sysAlert('Your setup is ready. Change anything in Settings or Roadmap.');
+  return true;
+};
+
+window.openSetupGuide=function(){
+  document.querySelectorAll('.tab')[4].click();
+  document.getElementById('setup-card').scrollIntoView({block:'start'});
+};
+
+function downloadTemplate(){
+  const url=URL.createObjectURL(new Blob([JSON.stringify(starter(),null,2)],{type:'application/json'})),a=document.createElement('a');
+  a.href=url;a.download='hunter-starter-setup.json';document.body.appendChild(a);a.click();
+  setTimeout(()=>{a.remove();URL.revokeObjectURL(url);},1000);
+}
+window.hsLoadStarter=()=>hsLoadSetup(JSON.stringify(starter()));
+
+(window.HS_HOOKS=window.HS_HOOKS||[]).push(()=>{
+  const el=document.getElementById('setup-body');if(!el)return;
+  el.innerHTML='<div class="sync-st">Load a ready-made starter setup and change it to fit you, or write your own in a file: subjects, daily tasks, roadmaps, bad habits, deadlines and goals.</div>'
+    +'<div class="sync-row"><button class="btn bp" id="setup-starter">Use the starter setup</button><button class="btn ba" id="setup-dl">Download as .json</button><label class="file-label">Upload my setup<input type="file" accept=".json,application/json" id="setup-file"></label></div>'
+    +'<div class="sync-st" style="margin-bottom:0">To make your own: download the file, edit it in any text editor, then upload it. You see what will be added before anything changes, and your XP and history are kept.</div>';
+  document.getElementById('setup-starter').onclick=hsLoadStarter;
+  document.getElementById('setup-dl').onclick=downloadTemplate;
+  document.getElementById('setup-file').onchange=async e=>{const f=e.target.files[0];if(!f)return;
+    let t='';try{t=await f.text();}catch{sysAlert('Could not read that file.');}e.target.value='';if(t)hsLoadSetup(t);};
+});
+})();

@@ -21,7 +21,9 @@ const NAMES=['fajr','dhuhr','asr','maghrib','isha'];
 const LABEL={fajr:'Fajr',sunrise:'Sunrise',dhuhr:'Dhuhr',asr:'Asr',maghrib:'Maghrib',isha:'Isha'};
 const DEF={enabled:true,city:'dhaka',lat:23.8103,lng:90.4125,method:'karachi',asr:'hanafi',offsets:{fajr:0,dhuhr:0,asr:0,maghrib:0,isha:0},subjectId:''};
 
-const getPT=()=>{const v=_g('hs:prayer',null);return v?{...DEF,...v,offsets:{...DEF.offsets,...(v.offsets||{})}}:JSON.parse(JSON.stringify(DEF));};
+// Until someone saves prayer settings, it is on only if they have a prayer subject.
+const PRAY=/pray|salah|salat|namaz|namaaz/i;
+const getPT=()=>{const v=_g('hs:prayer',null);return v?{...DEF,...v,offsets:{...DEF.offsets,...(v.offsets||{})}}:{...JSON.parse(JSON.stringify(DEF)),enabled:getSubjs().some(s=>PRAY.test(s.name))};};
 const setPT=v=>_s('hs:prayer',v);
 window.getPrayerCfg=getPT;
 
@@ -73,7 +75,7 @@ window.prayerTimesFor=(day)=>computeTimes(day,getPT());
 // ── which subject holds the prayer tasks ──
 function prayerSubject(cfg){
   const subjs=getSubjs();
-  return subjs.find(s=>s.id===cfg.subjectId)||subjs.find(s=>/pray|salah|salat|namaz|namaaz/i.test(s.name))||null;
+  return subjs.find(s=>s.id===cfg.subjectId)||subjs.find(s=>PRAY.test(s.name))||null;
 }
 const RX=/^(fajr|dhuhr|zuhr|zohr|asr|maghrib|isha)\b/i;
 const KEY={fajr:'fajr',dhuhr:'dhuhr',zuhr:'dhuhr',zohr:'dhuhr',asr:'asr',maghrib:'maghrib',isha:'isha'};
