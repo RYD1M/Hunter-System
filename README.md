@@ -43,7 +43,7 @@ then open http://localhost:8000.
 
 ## Publishing an update
 
-Change the files, bump `VERSION` in `sw.js` (for example `hunter-v15.4.1`), then commit and push. Installed copies download the new version in the background and offer a **Reload**.
+Change the files, bump the version in both `sw.js` (`VERSION`) and `index.html` (the `?v=` numbers), then commit and push. Installed copies download the new version in the background and offer a **Reload**.
 
 ## Storage keys
 

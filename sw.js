@@ -1,12 +1,12 @@
 // Hunter System service worker: works offline, updates in the background.
-// Bump VERSION whenever app files change so phones pick up the new version.
-const VERSION='hunter-v15.4.0';
+// When app files change, bump VERSION here and the ?v= numbers in index.html.
+const VERSION='hunter-v15.4.1';
 const SHELL=['./','index.html','css/app.css','js/prayer.js','js/reminders.js','js/insights.js','js/setup.js','js/app.js','js/fx.js','js/icons.js','js/intro.js','js/pwa.js',
   'manifest.webmanifest','icons/icon-192.png','icons/icon-512.png','icons/icon-maskable-512.png','icons/favicon-64.png'];
 const FONT_CACHE='hunter-fonts';
 
 self.addEventListener('install',e=>{
-  e.waitUntil(caches.open(VERSION).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting()));
+  e.waitUntil(caches.open(VERSION).then(c=>c.addAll(SHELL.map(f=>new Request(f,{cache:'reload'})))).then(()=>self.skipWaiting()));
 });
 self.addEventListener('activate',e=>{
   e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!==VERSION&&k!==FONT_CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()));
@@ -24,11 +24,13 @@ self.addEventListener('fetch',e=>{
     return;
   }
   if(u.origin!==location.origin)return;
-  // App files: network first (so updates show up), saved copy when offline.
-  e.respondWith(fetch(e.request).then(r=>{
-    if(r.ok){const copy=r.clone();caches.open(VERSION).then(c=>c.put(e.request,copy));}
+  // App files: network first, saved copy when offline. "no-cache" makes the browser ask the server
+  // whether its copy is still current; GitHub Pages otherwise lets it reuse old files for 10 minutes.
+  const key=u.origin+u.pathname;
+  e.respondWith(fetch(e.request.url,{cache:'no-cache',credentials:'same-origin'}).then(r=>{
+    if(r.ok){const copy=r.clone();e.waitUntil(caches.open(VERSION).then(c=>c.put(key,copy)));}
     return r;
-  }).catch(()=>caches.match(e.request,{ignoreSearch:true}).then(r=>r||caches.match('index.html'))));
+  }).catch(()=>caches.match(key).then(r=>r||(e.request.mode==='navigate'?caches.match('index.html'):Response.error()))));
 });
 // Tapping a reminder opens (or focuses) the app.
 self.addEventListener('notificationclick',e=>{
