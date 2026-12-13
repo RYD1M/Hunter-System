@@ -1,16 +1,42 @@
-# Hunter-System
+# Hunter System
 
-Offline habit tracker, single-file HTML/CSS/JS. Solo Leveling-style XP/rank progression from E-Rank to Monarch.
+**Live app: https://ryd1m.github.io/Hunter-System/**
 
-## Features
-- XP and rank progression system
-- Streak tracking with penalties for bad habits
-- Deadline countdowns
-- Stats, History, and Notes tabs
-- Auto-recovery on data issues
+A personal daily-quest tracker: subjects and tasks, XP and ranks, streaks, bad habits, roadmaps, prayer times and reminders. It runs entirely in the browser with no server; data lives in the browser's `localStorage` and can sync between devices through a private GitHub Gist.
 
-## Usage
-Open the HTML file in a browser. No install, no server, no dependencies.
+## Files
 
-#THE SYSTEM
-https://ryd1m.github.io/Hunter-System/
+| Path | What it does |
+|---|---|
+| `index.html` | Page markup |
+| `css/app.css` | All styles (older layers marked `v4`, `v10`–`v15` in comments) |
+| `js/sync.js` | Phone ⇄ PC sync through a private GitHub Gist |
+| `js/prayer.js` | Prayer time calculation, Prayers task updates, Today strip, settings |
+| `js/reminders.js` | Notifications, close-day / untouched-subject nudges, calendar (.ics) export |
+| `js/insights.js` | Stats → Patterns (weekdays, 4-week trend, streaks, slipping subjects) |
+| `js/app.js` | Core app: tasks, XP, ranks, history, stats, settings, roadmap, dreams |
+| `js/fx.js`, `js/icons.js`, `js/intro.js` | Visual effects, emoji → line icons, boot screen |
+| `js/pwa.js`, `sw.js`, `manifest.webmanifest` | Installable app + offline support |
+| `icons/` | App icons |
+
+Script order matters: `sync.js`, `prayer.js`, `reminders.js` and `insights.js` load **before** `app.js`; they register start-up hooks in `window.HS_HOOKS`, which `app.js` runs at the end of `init()`.
+
+## Run locally
+
+Opening `index.html` directly works, but install, offline mode and location need a web address. From this folder:
+
+```
+python -m http.server 8000
+```
+
+then open http://localhost:8000.
+
+## Publishing an update
+
+Change the files, bump `VERSION` in `sw.js` (for example `hunter-v15.1.1`), then commit and push. Installed copies download the new version in the background and offer a **Reload**.
+
+## Storage keys
+
+- `hs:*`: app data. These are exported in backups and synced.
+- `hsync:*`: sync token and state. Device-only, never exported.
+- `hsr:*`: which reminders already fired today. Device-only.

@@ -1,0 +1,1841 @@
+// ════════════════════════════════════════════════════════
+//  HUNTER SYSTEM  v15  (app/ project: see README.md)
+//  Fully offline · localStorage · export/import backup
+//  v14: safe import, midnight rollover, undo, skip, shortcuts,
+//       phone tab bar, weekly review, backup reminder
+// ════════════════════════════════════════════════════════
+
+const DEFAULT_CFG={hunterName:'HUNTER01',subtitle:'Active · Solo Hunter',xpPerTask:25,xpPerBadHabit:15};
+
+// Multiple deadlines — each: {id, label, date, subtext, icon, color}. Ships empty.
+const DEFAULT_DEADLINES=[];
+const getDeadlines=()=>_g('hs:deadlines',JSON.parse(JSON.stringify(DEFAULT_DEADLINES)));
+const setDeadlines=v=>_s('hs:deadlines',v);
+let dlColor=null;
+
+// Bad habits — things you're trying to avoid. Checking one off means it happened that day.
+// Ships empty; you define your own from Settings.
+const DEFAULT_BADHABITS=[];
+const getBadHabits=()=>_g('hs:badhabits',JSON.parse(JSON.stringify(DEFAULT_BADHABITS)));
+const setBadHabits=v=>_s('hs:badhabits',v);
+const getBadChecks=(date)=>_g('hs:bad:'+(date||TODAY),[]);
+const setBadChecks=(v,date)=>_s('hs:bad:'+(date||TODAY),v);
+let bhColor=null;
+
+// One-time migration: fold the old single cfg.deadline into the new list, if one was set.
+function migrateLegacyDeadline(){
+  if(_g('hs:deadlineMigrated',false))return;
+  try{
+    const raw=localStorage.getItem('hs:cfg');
+    if(raw){
+      const cfg=JSON.parse(raw);
+      if(cfg.deadline&&cfg.deadline.date){
+        const list=getDeadlines();
+        list.push({id:'dl_'+Date.now(),label:cfg.deadline.label||'Deadline',date:cfg.deadline.date,subtext:cfg.deadline.subtext||'',icon:'⏳',color:COLORS[3]});
+        setDeadlines(list);
+      }
+    }
+  }catch{}
+  _s('hs:deadlineMigrated',true);
+}
+
+// Ships with ZERO subjects and ZERO tasks — you build your own board from Settings → Subjects.
+// Name subjects anything: Workout, Code, Reading, Running, whatever fits your goals.
+const DEFAULT_SUBJECTS=[];
+
+const COLORS=['#3B82F6','#8B5CF6','#06B6D4','#F59E0B','#10B981','#EF4444','#F472B6','#FB923C','#6B7280','#A78BFA'];
+const RANKS=['E','D','C','B','A','S','SS','SSS','National','Monarch'];
+const THRESHOLDS=[0,500,1500,3000,5000,8000,12000,17000,23000,30000];
+const RC={E:'#9CA3AF',D:'#4ADE80',C:'#60A5FA',B:'#A78BFA',A:'#FBBF24',S:'#F87171',SS:'#F472B6',SSS:'#FB923C',National:'#EAB308',Monarch:'#8B5CF6'};
+
+// ── INFINITE RANK PROGRESSION ────────────────────────────
+// Ranks 0-9 are the named tiers above (E → Monarch). Past that, rank never dead-ends:
+// Monarch II..X (numerals), then Monarch AA, AB, AC... (spreadsheet-style letters), forever.
+// Each tier also needs more XP than the last — always harder to reach the next one.
+function colLetters(n){ // n>=1 -> A, B, ... Z, AA, AB...
+  let s='';
+  while(n>0){n--;s=String.fromCharCode(65+(n%26))+s;n=Math.floor(n/26);}
+  return s;
+}
+function rankNameForIndex(i){
+  if(i<RANKS.length)return RANKS[i];
+  const extra=i-RANKS.length;
+  const roman=['II','III','IV','V','VI','VII','VIII','IX','X'];
+  if(extra<roman.length)return 'Monarch '+roman[extra];
+  return 'Monarch '+colLetters(extra-roman.length+1);
+}
+// XP threshold for a given rank index (0-based). Beyond Monarch, each gap grows by 1000 more than the last.
+function thresholdForIndex(i){
+  if(i<THRESHOLDS.length)return THRESHOLDS[i];
+  let cum=THRESHOLDS[THRESHOLDS.length-1],k=1;
+  for(let idx=THRESHOLDS.length;idx<=i;idx++){cum+=7000+1000*k;k++;}
+  return cum;
+}
+function rankIndexForXP(xp){
+  if(!isFinite(xp)||xp<0)xp=0; // corrupted/Infinity/NaN XP can never reach the loop below
+  if(xp<THRESHOLDS[THRESHOLDS.length-1]){
+    for(let j=THRESHOLDS.length-1;j>=0;j--)if(xp>=THRESHOLDS[j])return j;
+    return 0;
+  }
+  let cum=THRESHOLDS[THRESHOLDS.length-1],idx=THRESHOLDS.length-1,k=1;
+  while(xp>=cum+(7000+1000*k)){cum+=(7000+1000*k);idx++;k++;if(k>1e6)break;}
+  return idx;
+}
+
+// ── INFINITE LEVELING ────────────────────────────────────
+// Level 1 starts at 0 XP. Each level requires more XP than the last (LEVEL_BASE * level),
+// so it's always harder to reach the next one, forever — no cap.
+const LEVEL_BASE=100;
+function levelForXP(xp){
+  const X=xp/LEVEL_BASE;
+  return Math.max(1,Math.floor((1+Math.sqrt(1+8*X))/2));
+}
+function levelStartXP(lvl){return Math.round(LEVEL_BASE*(lvl-1)*lvl/2);}
+function levelEndXP(lvl){return Math.round(LEVEL_BASE*lvl*(lvl+1)/2);}
+
+function stats(){
+  const subjs=getSubjs(),d=getDD(),xp=(getCfg().xpPerTask)||25,bhxp=(getCfg().xpPerBadHabit)??15;
+  let tot=0,done=0;
+  subjs.filter(s=>s.active).forEach(s=>{
+    (s.tasks||[]).forEach((_,i)=>{tot++;if(d.checks[s.id+':r:'+i])done++;});
+    (d.extras||[]).filter(e=>e.subjectId===s.id).forEach((_,i)=>{tot++;if(d.checks[s.id+':e:'+i])done++;});
+  });
+  const badCount=getBadChecks().length;
+  // rawTodXP can go negative if bad-habit penalties outweigh what you earned today — that's
+  // what actually gets saved and permanently counted toward your total, so excessive bad
+  // habits really do eat into accumulated XP, not just cancel out today's own number.
+  const rawTodXP=done*xp-badCount*bhxp;
+  const todXP=Math.max(0,rawTodXP); // what's DISPLAYED for "today" — this alone never shows negative
+  const pastXP=getHist().filter(h=>h.date!==TODAY).reduce((a,h)=>a+(h.xp||0),0);
+  const totXP=Math.max(0,pastXP+rawTodXP); // grand total floors at 0 overall, but a bad-enough day can pull it down
+  const ri=rankIndexForXP(totXP);
+  const rank=rankNameForIndex(ri);
+  const curT=thresholdForIndex(ri),nextT=thresholdForIndex(ri+1);
+  const pct=Math.max(0,Math.min(100,Math.round(((totXP-curT)/(nextT-curT))*100)));
+  const level=levelForXP(totXP);
+  const lvStart=levelStartXP(level),lvEnd=levelEndXP(level);
+  const levelPct=Math.max(0,Math.min(100,Math.round(((totXP-lvStart)/(lvEnd-lvStart))*100)));
+  return{done,tot,todXP,totXP,rank,pct,nextRank:rankNameForIndex(ri+1),xp,level,levelPct,levelXpToNext:Math.max(0,lvEnd-totXP),badCount,rawTodXP};
+}
+const CHK='<svg viewBox="0 0 12 12"><polyline points="1.5,6 4.5,9.5 10.5,2.5"/></svg>';
+// Formats a Date using its LOCAL calendar components (not toISOString, which is UTC-based).
+function localDateStr(d){
+  const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,'0'),day=String(d.getDate()).padStart(2,'0');
+  return `${y}-${m}-${day}`;
+}
+// TODAY rolls over at LOCAL midnight for whoever's device this runs on — every date
+// calculation in this file consistently uses local Date methods to match (never UTC),
+// so there's no local/UTC mixing anywhere, which is what caused bugs in the UTC variant.
+const TODAY=localDateStr(new Date());
+function dayBefore(dateStr){
+  const d=new Date(dateStr+'T00:00:00');
+  d.setDate(d.getDate()-1);
+  return localDateStr(d);
+}
+
+const shownDone=new Set();
+const notesExpanded=new Set();
+let historyPrevOpen=false;
+let nsColor=COLORS[0],editId=null,editClr=null;
+
+// ── STORAGE ──────────────────────────────────────────────
+const _g=(k,fb)=>{try{const v=localStorage.getItem(k);return v!==null?JSON.parse(v):fb;}catch{return fb;}};
+let _storageWarned=false;
+function _storageFailWarn(){
+  if(_storageWarned)return; // only warn once per session — this can fail repeatedly, don't spam alerts
+  _storageWarned=true;
+  sysAlert('⚠️ Could not save — your browser storage may be full. Recent changes might not have been saved. Export a backup now if you can, and consider clearing old data.');
+}
+const _s=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));window.hsTouch&&hsTouch(k);}catch{_storageFailWarn();}};
+const _ss=(k,v)=>{try{localStorage.setItem(k,v);window.hsTouch&&hsTouch(k);}catch{_storageFailWarn();}};
+const _gs=(k,fb)=>{try{return localStorage.getItem(k)||fb;}catch{return fb;}};
+
+const getCfg=()=>_g('hs:cfg',DEFAULT_CFG);
+const setCfg=v=>_s('hs:cfg',v);
+const getSubjs=()=>_g('hs:subjs',JSON.parse(JSON.stringify(DEFAULT_SUBJECTS)));
+const setSubjs=v=>{_s('hs:subjs',v);const d=_g('hs:d:'+TODAY,null);if(d){d.snap=taskSnap(v);_s('hs:d:'+TODAY,d);}};
+function taskSnap(subjs){return (subjs||getSubjs()).filter(s=>s.active).map(s=>({id:s.id,n:(s.tasks||[]).length}));}
+const getDD=()=>_g('hs:d:'+TODAY,{checks:{},extras:[]});
+const setDD=v=>{v.snap=taskSnap();_s('hs:d:'+TODAY,v);};
+const getTmr=()=>_g('hs:tmr',[]);
+const setTmr=v=>_s('hs:tmr',v);
+const getHist=()=>_g('hs:hist',[]);
+const getStreak=()=>_g('hs:streak',0);
+const getLast=()=>_gs('hs:last','');
+
+// Live streak: today's in-progress activity counts immediately, not just after saving/rollover.
+// This only affects the DISPLAYED number — the stored hs:streak value is only ever
+// written by saveDay() or the auto-recovery safety net, so nothing here can corrupt it.
+function liveStreak(){
+  const base=getStreak();
+  const last=getLast();
+  if(last===TODAY)return base; // today already officially closed out
+  const{done}=stats();
+  if(done<=0)return base; // no activity yet today — don't inflate
+  const yest=dayBefore(TODAY);
+  if(last===yest)return base+1; // continuing an existing streak
+  return 1; // streak had broken, but today's activity starts a fresh one
+}
+const getNoteLog=(date)=>_g('hs:nlog:'+(date||TODAY),[]);
+const setNoteLog=(v,date)=>_s('hs:nlog:'+(date||TODAY),v);
+
+// All hs: keys (for export/import/reset)
+function getAllHsKeys(){
+  try{return Object.keys(localStorage).filter(k=>k.startsWith('hs:'));}catch{return [];}
+}
+
+// ── DATA MANAGEMENT ──────────────────────────────────────
+
+// Export: downloads a JSON file with everything
+function exportData(){
+  const data={};
+  getAllHsKeys().forEach(k=>{
+    try{data[k]=JSON.parse(localStorage.getItem(k));}
+    catch{data[k]=localStorage.getItem(k);}
+  });
+  data['__exported__']=new Date().toISOString();
+  data['__version__']=1;
+  const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url;
+  a.download='hunter_backup_'+TODAY+'.json';
+  document.body.appendChild(a);a.click();
+  setTimeout(()=>{document.body.removeChild(a);URL.revokeObjectURL(url);},1000);
+  _s('hs:lastExport',TODAY);renderBackupNudge();
+}
+
+// v14: nudge to back up when it's been a week (data only lives in this browser).
+function renderBackupNudge(){
+  const el=document.getElementById('backup-nudge');if(!el)return;
+  const last=_g('hs:lastExport',null),snooze=_g('hs:backupSnooze',null);
+  const age=last?Math.round((new Date(TODAY+'T12:00:00')-new Date(last+'T12:00:00'))/864e5):null;
+  if(snooze===TODAY||(last&&age<7)||(!last&&getHist().length<3)){el.innerHTML='';return;}
+  el.innerHTML='<div class="bnudge"><span>'+(last?'Last backup was '+age+' days ago.':'You have never made a backup.')+' Your data only lives in this browser.</span>'
+    +'<button class="btn bp" onclick="exportData()">Back up now</button>'
+    +'<button class="bn-x" title="Remind me tomorrow" onclick="_s(\'hs:backupSnooze\',TODAY);renderBackupNudge()">&times;</button></div>';
+}
+
+// Which shape each known persistent key should have — used to catch corrupted/hand-edited
+// backups before they're written, instead of writing garbage that crashes the app later.
+const IMPORT_SHAPE={
+  'hs:subjs':'array','hs:hist':'array','hs:deadlines':'array','hs:badhabits':'array',
+  'hs:dreams':'array','hs:goals':'array','hs:quotes':'array','hs:tmr':'array',
+  'hs:cfg':'object','hs:roadmap':'object','hs:streak':'number'
+};
+function importShapeOk(key,value){
+  const expected=IMPORT_SHAPE[key];
+  if(!expected)return true; // dynamic/per-date keys and flags aren't enumerable — accept as-is
+  if(expected==='array')return Array.isArray(value);
+  if(expected==='object')return value!==null&&typeof value==='object'&&!Array.isArray(value);
+  if(expected==='number')return typeof value==='number'&&!isNaN(value);
+  return true;
+}
+
+// Cleans an imported backup so a hand-edited or shared file can't inject markup or script:
+// only safe key names, colors must be hex, ids/dates limited to plain characters.
+const safeId=v=>String(v).replace(/[^\w-]/g,'_');
+function sanitizeImport(data,keys){
+  const isHex=v=>typeof v==='string'&&/^#[0-9a-fA-F]{3,8}$/.test(v);
+  const clean=(v,prop,key)=>{
+    if(Array.isArray(v))return v.map(z=>(typeof z==='string'&&key.startsWith('hs:bad:'))?safeId(z):clean(z,null,key));
+    if(v&&typeof v==='object'){
+      const o={};
+      Object.keys(v).forEach(p=>{
+        let pv=v[p];
+        if(p==='checks'&&pv&&typeof pv==='object'&&!Array.isArray(pv)){
+          const c={};Object.keys(pv).forEach(ck=>{const parts=ck.split(':');parts[0]=safeId(parts[0]);c[parts.join(':')]=!!pv[ck];});o[p]=c;return;
+        }
+        if(p==='color'&&pv!=null&&!isHex(pv))pv='#8B5CF6';
+        else if((p==='id'||p==='subjectId')&&typeof pv==='string')pv=safeId(pv);
+        else if((p==='date'||p==='passedOn')&&typeof pv==='string')pv=pv.replace(/[^\d-]/g,'');
+        o[p]=clean(pv,p,key);
+      });
+      return o;
+    }
+    return v;
+  };
+  return keys.filter(k=>/^hs:[\w:.-]+$/.test(k)).filter(k=>k!=='hs:last'||/^\d{4}-\d{2}-\d{2}$/.test(String(data[k]))).map(k=>{
+    const v=data[k];
+    if(typeof v==='string')return[k,k==='hs:last'||k.startsWith('hs:n:')?v:JSON.stringify(v)];
+    return[k,JSON.stringify(clean(v,null,k))];
+  });
+}
+
+// Import: loads a backup JSON and reloads the page
+async function importData(input){
+  const file=input.files[0];if(!file)return;
+  if(!(await sysConfirm('This will replace your current data with the backup. Continue?'))){input.value='';return;}
+  const reader=new FileReader();
+  reader.onload=e=>{
+    try{
+      const data=JSON.parse(e.target.result);
+      // Validate it looks like a hunter backup
+      const keys=Object.keys(data).filter(k=>k.startsWith('hs:'));
+      if(!keys.length){sysAlert('This file does not look like a valid Hunter System backup.');input.value='';return;}
+      // Check each known key's shape before writing anything — reject the whole import if a
+      // core collection is corrupted, rather than silently loading broken data that crashes later.
+      const badKeys=keys.filter(k=>!importShapeOk(k,data[k]));
+      if(badKeys.length){
+        sysAlert('This backup looks corrupted — these fields aren\'t shaped correctly: '+badKeys.join(', ')+'. Nothing was imported, your current data is untouched.');
+        input.value='';return;
+      }
+      // v14: clean the backup first, keep a copy of the current data, and put it back
+      // if anything fails while writing — an import can no longer leave you with nothing.
+      const entries=sanitizeImport(data,keys);
+      const snapshot=getAllHsKeys().map(k=>[k,localStorage.getItem(k)]);
+      try{
+        getAllHsKeys().forEach(k=>localStorage.removeItem(k));
+        // Strings (like hs:last) are written raw — they are read back with getItem(), not JSON.parse().
+        entries.forEach(([k,v])=>localStorage.setItem(k,v));
+      }catch(err){
+        try{getAllHsKeys().forEach(k=>localStorage.removeItem(k));snapshot.forEach(([k,v])=>localStorage.setItem(k,v));}catch{}
+        sysAlert('Import failed — browser storage is probably full. Your previous data was put back; nothing changed.');
+        input.value='';return;
+      }
+      try{localStorage.setItem('hsync:force','1');}catch{} // the backup becomes the copy on every device
+      sysAlert('Backup loaded successfully. Reloading...');
+      setTimeout(()=>location.reload(),900);
+    }catch{sysAlert('Could not read file. Make sure it\'s a valid Hunter System .json backup.');input.value='';}
+  };
+  reader.readAsText(file);
+}
+
+// Reset everything
+async function resetAll(){
+  if(!(await sysConfirm('RESET EVERYTHING?\n\nThis deletes all XP, rank, history, subjects, tasks, streak, and notes.'+(localStorage.getItem('hsync:token')?'\n\nSync is on, so your other devices will be cleared too.':'')+'\n\nExport a backup first if you want to recover later.\n\nCannot be undone.')))return;
+  getAllHsKeys().forEach(k=>localStorage.removeItem(k));
+  try{localStorage.setItem('hsync:force','1');}catch{}
+  sysAlert('All data cleared. Reloading...');
+  location.reload();
+}
+
+// Reset subjects only
+async function resetSubjsOnly(){
+  if(!(await sysConfirm('Clear all subjects? Custom subjects and base tasks will be removed. XP and history are safe.')))return;
+  _s('hs:subjs',JSON.parse(JSON.stringify(DEFAULT_SUBJECTS)));
+  editId=null;editClr=null;
+  renderSList();renderBoard();renderCard();renderSealed();
+}
+
+// Migrate legacy single-blob notes (hs:n:<date>) into the new append-only log format.
+// Runs once; existing notes become a single unstamped entry so nothing is lost.
+function migrateLegacyNotes(){
+  if(_g('hs:notesMigrated',false))return;
+  try{
+    Object.keys(localStorage).forEach(k=>{
+      if(k.startsWith('hs:n:')){
+        const date=k.slice(5);
+        const val=localStorage.getItem(k);
+        if(val&&val.trim()){
+          const existing=_g('hs:nlog:'+date,[]);
+          if(!existing.length)_s('hs:nlog:'+date,[{t:'',text:val}]);
+        }
+      }
+    });
+  }catch{}
+  _s('hs:notesMigrated',true);
+}
+
+// ── INIT ─────────────────────────────────────────────────
+// SAFETY NET: any past day's raw checkbox data that never got explicitly saved
+// (i.e. the day rolled over before you clicked "Save & close day") gets automatically
+// promoted into permanent history here, before it's ever at risk of being cleaned up.
+// This runs every time the app loads, so progress can no longer be silently lost
+// just because a day passed without a manual save.
+function autoCommitPastDays(){
+  const hist=getHist();
+  const savedDates=new Set(hist.map(h=>h.date));
+  const subjs=getSubjs(),cfg=getCfg();
+  const pending=[];
+  try{
+    Object.keys(localStorage).forEach(k=>{
+      if(!k.startsWith('hs:d:'))return;
+      const date=k.slice(5);
+      if(date===TODAY||savedDates.has(date))return;
+      let dd;try{dd=JSON.parse(localStorage.getItem(k));}catch{return;}
+      if(!dd||!dd.checks)return;
+      pending.push({date,dd});
+    });
+  }catch{}
+  if(!pending.length)return 0;
+  pending.sort((a,b)=>a.date.localeCompare(b.date)); // oldest first, so streak math stays correct
+
+  let recovered=0;
+  pending.forEach(({date,dd})=>{
+    let tot=0,done=0;
+    const bySubject=[];
+    // Use ALL subjects here (not just currently-active ones) — if a subject was sealed
+    // after you worked in it but before this day got recovered, its checkbox data is
+    // still real and shouldn't silently vanish just because it's inactive now.
+    subjs.forEach(s=>{
+      let sDone=0,sTot=0;
+      // v14: prefer the snapshot saved with that day; older records fall back to today's list
+      const snapRow=dd.snap?dd.snap.find(z=>z.id===s.id):null;
+      const nR=dd.snap?(snapRow?snapRow.n:0):(s.tasks||[]).length;
+      for(let i=0;i<nR;i++){tot++;sTot++;if(dd.checks[s.id+':r:'+i]){done++;sDone++;}}
+      (dd.extras||[]).filter(e=>e.subjectId===s.id).forEach((_,i)=>{tot++;sTot++;if(dd.checks[s.id+':e:'+i]){done++;sDone++;}});
+      if(sTot>0)bySubject.push({id:s.id,name:s.name,color:s.color,done:sDone,total:sTot});
+    });
+    if(tot===0)return; // nothing was ever on the board that day — nothing to recover
+    const badChecks=getBadChecks(date);
+    const badHabits=getBadHabits().filter(h=>badChecks.includes(h.id)).map(h=>({id:h.id,name:h.name,icon:h.icon,color:h.color}));
+    const xp=done*(cfg.xpPerTask||25)-badHabits.length*(cfg.xpPerBadHabit??15); // raw, can be negative
+    const notesLog=getNoteLog(date);
+    const notes=notesLog.map(n=>n.text).join('\n');
+    const h2=getHist();
+    h2.push({date,done,total:tot,xp,notes,notesLog,bySubject,badHabits,badCount:badHabits.length,autoRecovered:true});
+    _s('hs:hist',h2);
+    // Keep the streak counter honest for the recovered date — but only days with real
+    // activity should extend it. A recorded "0 done" day still shows correctly in
+    // History/Stats, but must NOT count as a streak day (checkStreakGap will correctly
+    // treat it as a gap the next time the app loads).
+    if(done>0){
+      const prevStr=dayBefore(date);
+      const last=getLast();
+      if(last===prevStr)_s('hs:streak',getStreak()+1);
+      else if(last!==date)_s('hs:streak',1);
+      _ss('hs:last',date);
+    }
+    recovered++;
+  });
+  return recovered;
+}
+
+// Catches the case autoCommitPastDays can't: a day with truly ZERO interaction never gets
+// an hs:d: key at all, so there's nothing for auto-recovery to find or process there — the
+// streak would otherwise just sit frozen at its last value forever, ignoring the gap.
+function checkStreakGap(){
+  const last=getLast();
+  if(!last||last===TODAY)return; // never used before, or already up to date today
+  if(last!==dayBefore(TODAY))_s('hs:streak',0); // last known activity isn't yesterday — streak broke
+}
+
+function init(){
+  migrateLegacyNotes();
+  migrateLegacyDeadline();
+  // Guarantee today leaves a trace the moment the app opens, even with zero interaction —
+  // otherwise a day where nothing was checked off produces no hs:d: key at all, and
+  // tomorrow's auto-recovery has nothing to find, silently skipping that day everywhere
+  // (History, Stats, heatmap) instead of correctly showing it as "0 done".
+  if(localStorage.getItem('hs:d:'+TODAY)===null)setDD({checks:{},extras:[]});
+  const recoveredCount=autoCommitPastDays();
+  checkStreakGap();
+  if(!_g('hs:tp:'+TODAY,false)){
+    const tmr=getTmr();
+    if(tmr.length){const d=getDD();d.extras=[...(d.extras||[]),...tmr];setDD(d);setTmr([]);}
+    _s('hs:tp:'+TODAY,true);
+  }
+  try{Object.keys(localStorage).forEach(k=>{
+    if((k.startsWith('hs:d:')||k.startsWith('hs:tp:'))&&!k.endsWith(TODAY)){
+      const ds=k.split(':').pop();
+      if(ds&&(new Date(TODAY)-new Date(ds))>3*86400000)localStorage.removeItem(k);
+    }
+  });}catch{}
+  renderCD();renderCard();renderBoard();renderTmr();renderSealed();renderDreams();renderBadHabits();
+  loadCfgForm();renderSList();renderDeadlines();renderBadHabitSettings();renderBackupNudge();
+  document.getElementById('nta').value='';
+  setInterval(renderCD,60000);
+  (window.HS_HOOKS||[]).forEach(f=>{try{f();}catch(e){console.error('start-up hook failed',e);}});
+  if(recoveredCount>0)sysAlert('Recovered '+recoveredCount+' day'+(recoveredCount===1?'':'s')+' of progress that hadn\'t been saved. Check History — they\'re marked "auto-recovered."');
+}
+
+// ── COMPUTE ──────────────────────────────────────────────
+// (stats() now lives up top, next to the infinite rank/level system it depends on)
+
+// ── RENDER COUNTDOWN ─────────────────────────────────────
+let deadlinesMoreOpen=false;
+function toggleMoreDeadlines(){deadlinesMoreOpen=!deadlinesMoreOpen;renderCD();}
+
+function renderCD(){
+  const cdc=document.getElementById('cdc');
+  const moreEl=document.getElementById('cd-more');
+  const all=getDeadlines();
+  const upcoming=all.filter(d=>d.date>=TODAY).sort((a,b)=>a.date.localeCompare(b.date));
+
+  if(!upcoming.length){
+    if(cdc)cdc.style.display='none';
+    if(moreEl)moreEl.innerHTML='';
+    return;
+  }
+  if(cdc)cdc.style.display='flex';
+
+  const near=upcoming[0];
+  const d=new Date(near.date+'T12:00:00');
+  const days=Math.max(0,Math.ceil((new Date(near.date+'T00:00:00')-new Date())/86400000));
+  document.getElementById('cdl').textContent=(near.icon?near.icon+' ':'')+(near.label||'Deadline');
+  document.getElementById('cdd').textContent=d.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});
+  document.getElementById('cds').textContent=near.subtext||'';
+  document.getElementById('cdn').textContent=days;
+
+  const rest=upcoming.slice(1);
+  if(!moreEl)return;
+  if(!rest.length){moreEl.innerHTML='';return;}
+  const open=deadlinesMoreOpen;
+  let html=`<button class="sd-link" onclick="toggleMoreDeadlines()">${open?'▲ Hide':'▼ Show'} ${rest.length} more upcoming</button>`;
+  if(open){
+    html+=rest.map(dl=>{
+      const dys=Math.max(0,Math.ceil((new Date(dl.date+'T00:00:00')-new Date())/86400000));
+      const dlab=new Date(dl.date+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+      return`<div class="hr"><span style="font-size:13px;color:var(--text2)">${x(dl.icon||'⏳')} ${x(dl.label)}${dl.color?` <span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:${dl.color};margin-left:4px"></span>`:''}</span><span style="color:var(--text3);font-size:11px;font-family:var(--mono)">${dlab} · ${dys}d</span></div>`;
+    }).join('');
+  }
+  moreEl.innerHTML=html;
+}
+
+// ── RENDER CARD ───────────────────────────────────────────
+function renderCard(){
+  const cfg=getCfg(),{done,tot,todXP,totXP,rank,pct,nextRank,level,levelPct,levelXpToNext}=stats();
+  const c=RC[rank]||(rank.startsWith('Monarch')?RC.Monarch:'#9CA3AF'),dp=tot?Math.round((done/tot)*100):0;
+  document.getElementById('h-name').textContent=cfg.hunterName||'HUNTER';
+  document.getElementById('h-sub').textContent=cfg.subtitle||'';
+  document.getElementById('rd').textContent=rank;document.getElementById('rd').style.color=c;
+  document.getElementById('lvd').textContent='Lv. '+level;
+  document.getElementById('lvb').style.width=levelPct+'%';
+  document.getElementById('lvbw').title=levelXpToNext+' XP to Lv. '+(level+1);
+  document.getElementById('txl').textContent=totXP+' XP total';
+  document.getElementById('nr').textContent=nextRank;
+  document.getElementById('rp').textContent=pct+'%';
+  document.getElementById('rb').style.cssText='width:'+Math.min(pct,100)+'%;background:'+c;
+  document.getElementById('dxl').textContent='Today: '+todXP+' XP';
+  document.getElementById('dpl').textContent=done+' / '+tot+' quests';
+  document.getElementById('db2').style.width=dp+'%';
+  document.getElementById('s1').textContent=done+'/'+tot;
+  document.getElementById('s2').textContent=liveStreak();
+  document.getElementById('s3').textContent=todXP;
+}
+
+// ── RENDER BOARD ─────────────────────────────────────────
+// ── TODAY v2: priority groups + Next up ──────────────────
+const openSubj=new Map(),addOpen=new Set();let hobbyOpen=null;
+const T_GROUPS=[
+  {t:'🔴 Critical',d:'Do these first',c:'#EF4444',f:s=>s.priority==='CRITICAL'},
+  {t:'🔵 High',d:'Next, once critical is done',c:'#3B82F6',f:s=>s.priority==='HIGH'},
+  {t:'⚪ Hobbies & maintenance',d:'Only after the main blocks',c:'#94A3B8',f:s=>s.priority!=='CRITICAL'&&s.priority!=='HIGH',hobby:true}
+];
+function subjInfo(s,d){
+  const rec=s.tasks||[],ext=(d.extras||[]).filter(e=>e.subjectId===s.id);
+  const allT=[
+    ...rec.map((t,i)=>({text:t.text,type:'r',idx:i,done:!!d.checks[s.id+':r:'+i]})),
+    ...ext.map((t,i)=>({text:t.text,type:'e',idx:i,done:!!d.checks[s.id+':e:'+i],extra:true}))
+  ];
+  const doneL=allT.filter(t=>t.done),undone=allT.filter(t=>!t.done);
+  return {allT,doneL,undone,tot:allT.length,done:doneL.length,all:allT.length>0&&!undone.length};
+}
+const nuSkip=new Set(); // v14: tasks skipped in "Next quest" this session
+function pickNext(active,info){
+  for(let pass=0;pass<2;pass++){
+    for(const g of T_GROUPS){for(const s of active.filter(g.f)){const i=info.get(s.id);
+      const t=i.undone.find(t=>pass||!nuSkip.has(s.id+':'+t.type+':'+t.idx));if(t)return {s,t,g};}}
+    nuSkip.clear(); // everything left was skipped — start the cycle over
+  }
+  return null;
+}
+function renderNextUp(pick,any){
+  const el=document.getElementById('nextup');if(!el)return;
+  el.innerHTML='';if(!any)return;
+  const box=mk('div','nu'+(pick?'':' fin')),L=mk('div','');
+  if(!pick){
+    L.innerHTML='<div class="nl" style="color:var(--green)">All done</div><div class="nt">Every task is complete 🎉</div><div class="ns">Write your daily log below, then save &amp; close the day.</div>';
+    box.appendChild(L);el.appendChild(box);return;
+  }
+  L.innerHTML='<div class="nl">'+(pick.g.hobby?'Optional quest':'Next quest')+'</div><div class="nt">'+x(pick.t.text)+'</div><div class="ns" style="color:'+pick.s.color+'">● '+x(pick.s.name)+'</div>';
+  const b=mk('button','nb');b.textContent='✓ Done';
+  b.onclick=()=>toggleTask(pick.s.id,pick.t.idx,pick.t.type,null);
+  const sk=mk('button','nb nb2');sk.textContent='Skip';sk.title='Show a different quest';
+  sk.onclick=()=>{nuSkip.add(pick.s.id+':'+pick.t.type+':'+pick.t.idx);renderBoard();};
+  const bw=mk('div','nbw');bw.appendChild(sk);bw.appendChild(b);
+  box.appendChild(L);box.appendChild(bw);el.appendChild(box);
+}
+function renderBoard(){
+  const subjs=getSubjs(),d=getDD(),board=document.getElementById('board');
+  board.innerHTML='';
+  const active=subjs.filter(s=>s.active);
+  if(!active.length){
+    board.innerHTML='<div style="color:var(--text3);font-size:13px;padding:1rem 0 .5rem">No active subjects. Go to <strong style="color:var(--text2)">Settings → Subjects</strong> to add or activate some.</div>';
+    renderNextUp(null,false);return;
+  }
+  const info=new Map(active.map(s=>[s.id,subjInfo(s,d)]));
+  const pick=pickNext(active,info);
+  renderNextUp(pick,true);
+  const mainDone=!pick||pick.g.hobby;
+  T_GROUPS.forEach(g=>{
+    const list=active.filter(g.f);if(!list.length)return;
+    let tot=0,dn=0;list.forEach(s=>{const i=info.get(s.id);tot+=i.tot;dn+=i.done;});
+    const isOpen=g.hobby?(hobbyOpen===null?mainDone:hobbyOpen):true;
+    const gh=mk('div','gh'+(g.hobby?' tg':''));
+    gh.innerHTML='<div><div class="gt" style="color:'+g.c+'">'+(g.hobby?(isOpen?'▾ ':'▸ '):'')+g.t+'</div><div class="gd">'+g.d+'</div></div><div class="gs">'+dn+'/'+tot+'</div>';
+    if(g.hobby)gh.onclick=()=>{hobbyOpen=!isOpen;renderBoard();};
+    board.appendChild(gh);
+    if(!isOpen)return;
+    list.forEach(s=>{
+      const i=info.get(s.id);
+      const open=openSubj.has(s.id)?openSubj.get(s.id):(pick&&pick.s.id===s.id);
+      const wrap=mk('div','sc'+(open?'':' cl'));wrap.style.borderLeft='3px solid '+s.color;
+      const hdr=mk('div','sch');
+      hdr.innerHTML='<div class="scn"><span class="chev">'+(open?'▾':'▸')+'</span><div class="dot" style="background:'+s.color+'"></div>'+x(s.name)+'</div><span class="scc" style="color:'+(i.all?s.color:'var(--text3)')+'">'+i.done+'/'+i.tot+(i.all?' ✓':'')+'</span>';
+      hdr.onclick=()=>{openSubj.set(s.id,!open);renderBoard();};
+      wrap.appendChild(hdr);
+      const pg=mk('div','scp');pg.innerHTML='<div style="width:'+(i.tot?Math.round(i.done/i.tot*100):0)+'%;background:'+s.color+'"></div>';wrap.appendChild(pg);
+      if(open){
+        if(s.warning){const w=mk('div','wb');w.textContent='⚠ '+s.warning;wrap.appendChild(w);}
+        if(!i.tot){const es=mk('div','es');es.textContent='No tasks yet — add yours below ↓';wrap.appendChild(es);}
+        i.undone.forEach(t=>wrap.appendChild(makeRow(s,t.idx,t.type,t.text,false,t.extra)));
+        if(i.doneL.length){
+          const showDone=shownDone.has(s.id);
+          const link=mk('button','sd-link');
+          link.textContent=(showDone?'▲ Hide':'▼ Show')+' '+i.doneL.length+' completed';
+          link.onclick=()=>{shownDone.has(s.id)?shownDone.delete(s.id):shownDone.add(s.id);renderBoard();};
+          wrap.appendChild(link);
+          if(showDone)i.doneL.forEach(t=>wrap.appendChild(makeRow(s,t.idx,t.type,t.text,true,t.extra)));
+        }
+        if(addOpen.has(s.id))wrap.appendChild(makeAddArea(s.id));
+        else{const a=mk('button','addlnk');a.textContent='+ Add task';a.onclick=()=>{addOpen.add(s.id);renderBoard();};wrap.appendChild(a);}
+      }
+      board.appendChild(wrap);
+    });
+  });
+}
+
+function makeRow(s,idx,type,text,done,isExtra){
+  const cfg=getCfg();
+  const row=mk('div','tr');
+  const cb=mk('div','cb'+(done?' on':''));cb.innerHTML=done?CHK:'';
+  cb.onclick=()=>toggleTask(s.id,idx,type,row);
+  const tt=mk('span','tt'+(done?' done':''));
+  tt.innerHTML=x(text)+'<span class="txp">+'+(cfg.xpPerTask||25)+' XP</span>'+(isExtra?'<span class="ttag">[today]</span>':'');
+  tt.onclick=()=>toggleTask(s.id,idx,type,row);
+  const db=mk('button','db');db.innerHTML='&times;';
+  db.title=type==='r'?'Remove from base recurring list permanently':'Remove (today only)';
+  db.onclick=e=>{e.stopPropagation();const before=snapToday();delTask(s.id,idx,type);offerUndo(type==='r'?'Task removed from base list':'Task removed',before);};
+  row.appendChild(cb);row.appendChild(tt);row.appendChild(db);
+  return row;
+}
+
+function makeAddArea(sid){
+  const area=mk('div','aa');
+  const tr=mk('div','tr-row');
+  const types=[{k:'today',l:'Today only',c:'st'},{k:'base',l:'Add to base',c:'sb'},{k:'tmr',l:'Queue tomorrow',c:'sm'}];
+  let sel='today';
+  types.forEach(t=>{
+    const b=mk('button','tb'+(t.k==='today'?' st':''));b.textContent=t.l;
+    b.title=t.k==='today'?'Only today':t.k==='base'?'Every day (recurring)':'Tomorrow\'s board';
+    b.onclick=()=>{sel=t.k;tr.querySelectorAll('.tb').forEach(x=>x.className='tb');b.className='tb '+t.c;};
+    tr.appendChild(b);
+  });
+  const ar=mk('div','ar');
+  const inp=mk('input','ai');inp.type='text';inp.placeholder='New task...';inp.maxLength=160;
+  const btn=mk('button','ab');btn.textContent='+ Add';
+  const go=()=>{const v=inp.value.trim();if(!v)return;addTask(sid,v,sel);inp.value='';};
+  btn.onclick=go;inp.onkeydown=e=>{if(e.key==='Enter')go();};
+  ar.appendChild(inp);ar.appendChild(btn);
+  area.appendChild(tr);area.appendChild(ar);return area;
+}
+
+// ── TOMORROW PREVIEW ─────────────────────────────────────
+function renderTmr(){
+  const tmr=getTmr(),wrap=document.getElementById('tq-wrap'),list=document.getElementById('tq-list');
+  if(!tmr.length){wrap.style.display='none';return;}
+  wrap.style.display='block';
+  const subjs=getSubjs();
+  list.innerHTML=tmr.map((t,i)=>{
+    const sn=(subjs.find(s=>s.id===t.subjectId)||{name:t.subjectId}).name;
+    return`<div class="ti"><span><span style="color:var(--text3)">[${x(sn)}]</span> ${x(t.text)}</span>
+      <button style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:15px;padding:0 4px" onclick="delTmr(${i})">&times;</button></div>`;
+  }).join('');
+}
+
+// ── SEALED ───────────────────────────────────────────────
+function renderSealed(){
+  const inactive=getSubjs().filter(s=>!s.active);
+  const wrap=document.getElementById('sealed-wrap');
+  if(!inactive.length){wrap.style.display='none';return;}
+  wrap.style.display='block';
+  document.getElementById('sealed-list').innerHTML=inactive.map(s=>`<span class="spp" style="border-color:${s.color}33;color:${s.color}99">🔒 ${x(s.name)}</span>`).join('');
+}
+
+// ── TASK ACTIONS ─────────────────────────────────────────
+// Keep the Stats tab's charts live-updating as things change elsewhere, instead of only
+// refreshing when you switch into that tab (which was silently making XP/habit changes
+// look like "nothing happened" if you were watching the Stats bars at the time).
+function refreshStatsIfActive(){
+  const panel=document.getElementById('panel-stats');
+  if(panel&&panel.classList.contains('active'))renderStats();
+}
+
+// v14: Undo — snapshot today's board before a change, offer to put it back for 6 seconds.
+const UNDO_KEYS=()=>['hs:subjs','hs:d:'+TODAY,'hs:bad:'+TODAY];
+const snapToday=()=>UNDO_KEYS().map(k=>[k,localStorage.getItem(k)]);
+let undoFn=null,undoTimer=null;
+function offerUndo(label,snap){
+  document.querySelectorAll('.sys-toast.has-undo').forEach(t=>t.remove());
+  clearTimeout(undoTimer);
+  const t=document.createElement('div');t.className='sys-toast has-undo';
+  const m=document.createElement('span');m.textContent=label;
+  const b=document.createElement('button');b.className='undo';b.textContent='UNDO';
+  undoFn=()=>{
+    snap.forEach(([k,v])=>{try{
+      if(localStorage.getItem(k)===v)return;
+      if(v===null&&k.startsWith('hs:bad:'))v='[]'; // an empty list syncs; a missing key would be restored from the cloud
+      v===null?localStorage.removeItem(k):localStorage.setItem(k,v);window.hsTouch&&hsTouch(k);
+    }catch{}});
+    refreshSavedToday();undoFn=null;t.remove();
+    renderBoard();renderCard();renderBadHabits();renderSList();renderSealed();refreshStatsIfActive();
+  };
+  b.onclick=()=>undoFn&&undoFn();
+  t.appendChild(m);t.appendChild(b);document.body.appendChild(t);
+  requestAnimationFrame(()=>t.classList.add('on'));
+  undoTimer=setTimeout(()=>{undoFn=null;t.classList.remove('on');setTimeout(()=>t.remove(),400);},6000);
+}
+
+// If today was already saved with "Save & close day", keep that saved record in step with later
+// changes. The saved day is never rebuilt, so without this anything ticked afterwards was lost.
+function refreshSavedToday(){
+  const hist=getHist(),h=hist.find(z=>z.date===TODAY);if(!h)return;
+  const{done,tot,rawTodXP}=stats(),bad=badHabitsToday();
+  Object.assign(h,{done,total:tot,xp:rawTodXP,bySubject:subjectBreakdownToday(),badHabits:bad,badCount:bad.length});
+  _s('hs:hist',hist);
+}
+
+function toggleTask(sid,idx,type,rowEl){
+  const before=snapToday();
+  const d=getDD();const k=sid+':'+type+':'+idx;
+  const nowDone=!d.checks[k];d.checks[k]=nowDone;setDD(d);refreshSavedToday();
+  renderCard();refreshStatsIfActive(); // instant numeric feedback, regardless of the row's own animation
+  if(nowDone&&rowEl){rowEl.classList.add('vanishing');setTimeout(()=>{renderBoard();},440);}
+  else{renderBoard();}
+  if(nowDone)offerUndo('Quest complete',before);
+}
+
+let shownBadDone=false;
+function toggleBadHabit(id,rowEl){
+  const before=snapToday();
+  const checked=getBadChecks();
+  const i=checked.indexOf(id);
+  const nowOn=i<0;
+  if(nowOn)checked.push(id);else checked.splice(i,1);
+  setBadChecks(checked);refreshSavedToday();
+  renderCard();refreshStatsIfActive(); // instant numeric feedback
+  if(nowOn&&rowEl){rowEl.classList.add('vanishing');setTimeout(()=>{renderBadHabits();},440);}
+  else{renderBadHabits();}
+  if(nowOn)offerUndo('Bad habit logged',before);
+}
+
+function renderBadHabits(){
+  const wrap=document.getElementById('bad-wrap');
+  const el=document.getElementById('bad-list');
+  const addEl=document.getElementById('bad-add');
+  const countEl=document.getElementById('bad-count');
+  if(!wrap||!el)return;
+  const habits=getBadHabits();
+  const checked=getBadChecks();
+  const untouched=habits.filter(h=>!checked.includes(h.id));
+  const triggered=habits.filter(h=>checked.includes(h.id));
+
+  if(countEl)countEl.textContent=habits.length?triggered.length+'/'+habits.length:'';
+
+  const row=h=>`<div class="tr" style="cursor:pointer" onclick="toggleBadHabit('${h.id}',this)">
+      <div class="cb${checked.includes(h.id)?' on':''}" style="${checked.includes(h.id)?'background:var(--incomplete);border-color:var(--incomplete)':''}">${checked.includes(h.id)?CHK:''}</div>
+      <span class="tt">${x(h.icon||'⚠️')} ${x(h.name)}${checked.includes(h.id)?'<span class="txp" style="color:var(--incomplete)">-'+((getCfg().xpPerBadHabit)??15)+' XP</span>':''}</span>
+    </div>`;
+
+  let html=untouched.map(row).join('');
+  if(triggered.length){
+    html+=`<button class="sd-link" onclick="shownBadDone=!shownBadDone;renderBadHabits();">${shownBadDone?'▲ Hide':'▼ Show'} ${triggered.length} triggered</button>`;
+    if(shownBadDone)html+=triggered.map(row).join('');
+  }
+  if(!habits.length)html='<div style="color:var(--text3);font-size:12px;padding:.5rem 0">Nothing yet — add one below.</div>';
+  el.innerHTML=html;
+
+  if(addEl){
+    addEl.innerHTML=`<div style="display:flex;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
+      <input type="text" class="icon-inp" id="bh-quick-icon" placeholder="⚠️" maxlength="2" style="width:36px;font-size:15px">
+      <input type="text" class="inf" id="bh-quick-name" placeholder="Add a bad habit" maxlength="40" style="margin-bottom:0;flex:1;font-size:12px">
+    </div>
+    <button class="btn ba" style="margin-top:6px;width:100%" onclick="quickAddBadHabit()">+ Add</button>`;
+    document.getElementById('bh-quick-name').onkeydown=e=>{if(e.key==='Enter')quickAddBadHabit();};
+  }
+}
+
+function quickAddBadHabit(){
+  const iconInp=document.getElementById('bh-quick-icon'),nameInp=document.getElementById('bh-quick-name');
+  const icon=iconInp.value.trim()||'⚠️',name=nameInp.value.trim();
+  if(!name){nameInp.focus();return;}
+  const list=getBadHabits();
+  list.push({id:'bh_'+Date.now(),name,icon,color:COLORS[5]});
+  setBadHabits(list);
+  iconInp.value='';nameInp.value='';
+  renderBadHabits();renderBadHabitSettings();
+}
+
+
+function addTask(sid,text,type){
+  if(type==='base'){const s=getSubjs();const f=s.find(s=>s.id===sid);if(f){f.tasks.push({text});setSubjs(s);}}
+  else if(type==='today'){const d=getDD();d.extras=[...(d.extras||[]),{subjectId:sid,text}];setDD(d);}
+  else if(type==='tmr'){const t=getTmr();t.push({subjectId:sid,text});setTmr(t);renderTmr();return;}
+  refreshSavedToday();renderBoard();renderCard();refreshStatsIfActive();
+}
+
+function delTask(sid,idx,type){
+  if(type==='r'){
+    const s=getSubjs();const f=s.find(s=>s.id===sid);if(!f)return;
+    f.tasks.splice(idx,1);setSubjs(s);
+    const d=getDD();const nc={};
+    Object.keys(d.checks).forEach(k=>{
+      const[a,t,i2]=[...k.split(':')];
+      if(a!==sid||t!=='r'){nc[k]=d.checks[k];return;}
+      const ki=parseInt(i2);
+      if(ki<idx)nc[k]=d.checks[k];else if(ki>idx)nc[sid+':r:'+(ki-1)]=d.checks[k];
+    });
+    d.checks=nc;setDD(d);
+  }else if(type==='e'){
+    const d=getDD();const allE=d.extras||[];
+    // Collect this subject's extras in order, with their old check-state, then drop idx and re-key sequentially.
+    const subjExtras=allE.map((e,i)=>({e,i})).filter(({e})=>e.subjectId===sid);
+    const keptChecks={};let ni=0;
+    subjExtras.forEach(({e},localIdx)=>{
+      if(localIdx===idx)return;
+      if(d.checks[sid+':e:'+localIdx])keptChecks[sid+':e:'+ni]=true;
+      ni++;
+    });
+    const nc={};
+    Object.keys(d.checks).forEach(k=>{if(!k.startsWith(sid+':e:'))nc[k]=d.checks[k];});
+    Object.assign(nc,keptChecks);
+    d.extras=allE.filter((e,localIdxAll)=>{
+      const pos=subjExtras.findIndex(se=>se.i===localIdxAll);
+      return !(e.subjectId===sid&&pos===idx);
+    });
+    d.checks=nc;setDD(d);
+  }
+  refreshSavedToday();renderBoard();renderCard();refreshStatsIfActive();
+}
+
+function delTmr(i){const t=getTmr();t.splice(i,1);setTmr(t);renderTmr();}
+
+// ── DAY ACTIONS ───────────────────────────────────────────
+function addNoteEntry(){
+  const ta=document.getElementById('nta');
+  const text=ta.value.trim();
+  if(!text)return;
+  const log=getNoteLog();
+  log.push({t:new Date().toTimeString().slice(0,5),text});
+  setNoteLog(log);
+  ta.value='';
+}
+
+// date defaults to TODAY; also keeps a saved history record's snapshot in sync if that day was already closed
+function delNoteEntry(i,date){
+  const d0=date||TODAY;
+  const log=getNoteLog(d0);
+  log.splice(i,1);
+  setNoteLog(log,d0);
+  const hist=getHist();const hi=hist.findIndex(h=>h.date===d0);
+  if(hi>=0){hist[hi].notesLog=log;hist[hi].notes=log.map(n=>n.text).join('\n');_s('hs:hist',hist);}
+  renderHistory();
+}
+
+// Unified view of every day that has notes, merging live (unsaved) logs, saved history snapshots,
+// and legacy single-blob notes. Sorted most-recent first.
+function getAllNotesData(){
+  const dates=new Set();
+  try{Object.keys(localStorage).forEach(k=>{if(k.startsWith('hs:nlog:'))dates.add(k.slice(8));});}catch{}
+  const hist=getHist();
+  hist.forEach(h=>{if(h.notes||((h.notesLog||[]).length))dates.add(h.date);});
+  const rows=Array.from(dates).map(date=>{
+    let entries=getNoteLog(date);
+    if(!entries.length){
+      const h=hist.find(hh=>hh.date===date);
+      if(h&&h.notesLog&&h.notesLog.length)entries=h.notesLog;
+      else if(h&&h.notes)entries=[{t:'',text:h.notes}];
+    }
+    return{date,entries};
+  }).filter(r=>r.entries.length);
+  rows.sort((a,b)=>b.date.localeCompare(a.date));
+  return rows;
+}
+
+// Per-subject done/total for today, snapshotting each subject's name/color at save time
+// so historical breakdowns stay accurate even if a subject is later renamed, recolored, or deleted.
+function subjectBreakdownToday(){
+  const subjs=getSubjs(),d=getDD();
+  return subjs.filter(s=>s.active).map(s=>{
+    let done=0,total=0;
+    (s.tasks||[]).forEach((_,i)=>{total++;if(d.checks[s.id+':r:'+i])done++;});
+    (d.extras||[]).filter(e=>e.subjectId===s.id).forEach((_,i)=>{total++;if(d.checks[s.id+':e:'+i])done++;});
+    return{id:s.id,name:s.name,color:s.color,done,total};
+  }).filter(s=>s.total>0);
+}
+
+// Which bad habits were marked today, snapshotting name/icon/color so history stays accurate later.
+function badHabitsToday(){
+  const all=getBadHabits(),checked=getBadChecks();
+  return all.filter(h=>checked.includes(h.id)).map(h=>({id:h.id,name:h.name,icon:h.icon,color:h.color}));
+}
+
+function saveDay(){
+  const pending=document.getElementById('nta').value.trim();
+  if(pending)addNoteEntry();
+  const log=getNoteLog();
+  const notes=log.map(n=>n.text).join('\n');
+  const{done,tot,rawTodXP}=stats();
+  const bySubject=subjectBreakdownToday();
+  const badHabits=badHabitsToday();
+  const hist=getHist();const i=hist.findIndex(h=>h.date===TODAY);
+  const e={date:TODAY,done,total:tot,xp:rawTodXP,notes,notesLog:log,bySubject,badHabits,badCount:badHabits.length};
+  if(i>=0)hist[i]=e;else hist.push(e);_s('hs:hist',hist);
+  // Only days with real activity extend the streak — a 0-done day shouldn't count, to stay
+  // consistent with autoCommitPastDays (which already enforces this for auto-recovered days).
+  if(done>0){
+    const yest=dayBefore(TODAY);
+    const last=getLast();
+    if(last===yest)_s('hs:streak',getStreak()+1);else if(last!==TODAY)_s('hs:streak',1);
+    _ss('hs:last',TODAY);
+  }
+  const btn=document.getElementById('sbtn');
+  btn.textContent='✓ Day saved';btn.className='btn bp ok';
+  setTimeout(()=>{btn.textContent='Save & close day';btn.className='btn bp';},2500);
+  renderCard();refreshStatsIfActive();
+}
+
+async function markAllDone(){
+  if(!(await sysConfirm('Mark every remaining task as complete and save the day? This cannot be undone.')))return;
+  const s=getSubjs(),d=getDD();
+  s.filter(s=>s.active).forEach(s=>{
+    (s.tasks||[]).forEach((_,i)=>{d.checks[s.id+':r:'+i]=true;});
+    (d.extras||[]).filter(e=>e.subjectId===s.id).forEach((_,i)=>{d.checks[s.id+':e:'+i]=true;});
+  });
+  setDD(d);renderBoard();renderCard();saveDay();
+}
+
+// ── SETTINGS ─────────────────────────────────────────────
+function loadCfgForm(){
+  const c=getCfg();
+  document.getElementById('ci-name').value=c.hunterName||'';
+  document.getElementById('ci-sub2').value=c.subtitle||'';
+  document.getElementById('ci-xptask').value=c.xpPerTask??25;
+  document.getElementById('ci-xpbad').value=c.xpPerBadHabit??15;
+}
+
+function saveCfg(){
+  const c=getCfg();
+  c.hunterName=document.getElementById('ci-name').value.trim()||c.hunterName;
+  c.subtitle=document.getElementById('ci-sub2').value.trim()||c.subtitle;
+  const xt=parseInt(document.getElementById('ci-xptask').value,10);
+  const xb=parseInt(document.getElementById('ci-xpbad').value,10);
+  if(!isNaN(xt)&&xt>0)c.xpPerTask=xt;
+  if(!isNaN(xb)&&xb>=0)c.xpPerBadHabit=xb;
+  setCfg(c);renderCard();renderBadHabits();sysAlert('Saved.');
+}
+
+function renderSList(){
+  const subjs=getSubjs(),list=document.getElementById('slist');list.innerHTML='';
+  subjs.forEach(s=>{
+    const wrap=mk('div');
+    const row=mk('div','sjr');
+    row.innerHTML=`<div class="dot" style="background:${s.color};width:10px;height:10px"></div>
+      <span class="sjn" style="color:${s.active?'var(--text)':'var(--text3)'}">${x(s.name)}</span>
+      <span class="sjc">${(s.tasks||[]).length} base tasks</span>`;
+    const tg=mk('button','tgl '+(s.active?'on':'off'));tg.title=s.active?'Seal (deactivate)':'Activate';tg.onclick=()=>toggleActive(s.id);
+    const eb=mk('button','ib');eb.textContent='Edit';eb.onclick=()=>startEdit(s.id);
+    const db=mk('button','ib d');db.textContent='Del';db.onclick=()=>delSubj(s.id);
+    row.appendChild(tg);row.appendChild(eb);row.appendChild(db);wrap.appendChild(row);
+    if(editId===s.id){
+      if(!editClr)editClr=s.color;
+      const ep=mk('div','ep');
+      const sw=COLORS.map(c=>`<div class="sw${c===editClr?' sel':''}" style="background:${c}" onclick="pickEC(this,'${c}')"></div>`).join('');
+      ep.innerHTML=`<label class="il">Name</label><input type="text" class="inf" id="ei-n" value="${x(s.name)}" maxlength="40">
+        <label class="il">Color</label><div class="sww" id="ei-sw">${sw}</div>
+        <label class="il">Priority</label>
+        <select class="slf" id="ei-p">
+          <option value="HIGH"${s.priority==='HIGH'?' selected':''}>High</option>
+          <option value="CRITICAL"${s.priority==='CRITICAL'?' selected':''}>Critical</option>
+          <option value="KEEP_ALIVE"${s.priority==='KEEP_ALIVE'?' selected':''}>Keep alive</option>
+          <option value="NORMAL"${s.priority==='NORMAL'?' selected':''}>Normal</option>
+        </select>
+        <label class="il">Warning message (optional)</label>
+        <input type="text" class="inf" id="ei-w" value="${x(s.warning||'')}" placeholder="Shown on the card" maxlength="120">
+        <div style="display:flex;gap:8px"><button class="btn bp" onclick="saveEdit('${s.id}')">Save</button><button class="ib" onclick="cancelEdit()">Cancel</button></div>`;
+      wrap.appendChild(ep);
+    }
+    list.appendChild(wrap);
+  });
+  const nsw=document.getElementById('ns-sw');
+  if(nsw)nsw.innerHTML=COLORS.map(c=>`<div class="sw${c===nsColor?' sel':''}" style="background:${c}" onclick="pickNC(this,'${c}')"></div>`).join('');
+}
+
+function toggleActive(id){const s=getSubjs();const f=s.find(s=>s.id===id);if(f){f.active=!f.active;setSubjs(s);}renderSList();renderBoard();renderCard();renderSealed();}
+function startEdit(id){editId=id;editClr=null;renderSList();}
+function cancelEdit(){editId=null;editClr=null;renderSList();}
+function pickEC(el,c){editClr=c;document.getElementById('ei-sw').querySelectorAll('.sw').forEach(s=>s.classList.remove('sel'));el.classList.add('sel');}
+function pickNC(el,c){nsColor=c;document.getElementById('ns-sw').querySelectorAll('.sw').forEach(s=>s.classList.remove('sel'));el.classList.add('sel');}
+
+function saveEdit(id){
+  const s=getSubjs();const f=s.find(s=>s.id===id);if(!f)return;
+  const n=document.getElementById('ei-n')?.value.trim();if(n)f.name=n;
+  f.color=editClr||f.color;f.priority=document.getElementById('ei-p')?.value||f.priority;
+  const w=document.getElementById('ei-w')?.value.trim();f.warning=w||undefined;
+  setSubjs(s);editId=null;editClr=null;
+  renderSList();renderBoard();renderCard();renderSealed();
+}
+
+async function delSubj(id){
+  if(!(await sysConfirm('Delete this subject? Base tasks go too. XP and history are safe.')))return;
+  setSubjs(getSubjs().filter(s=>s.id!==id));if(editId===id){editId=null;editClr=null;}
+  renderSList();renderBoard();renderCard();renderSealed();
+}
+
+function addSubj(){
+  const name=document.getElementById('ns-n').value.trim();if(!name){sysAlert('Enter a name.');return;}
+  const subjs=getSubjs();
+  subjs.push({id:'s'+Date.now(),name,color:nsColor,priority:document.getElementById('ns-p').value,active:true,warning:document.getElementById('ns-w').value.trim()||undefined,tasks:[]});
+  setSubjs(subjs);document.getElementById('ns-n').value='';document.getElementById('ns-w').value='';
+  renderSList();renderBoard();renderCard();renderSealed();
+}
+
+// ── HISTORY ──────────────────────────────────────────────
+function historyRowHtml(h){
+  const pct=h.total?Math.round((h.done/h.total)*100):0;
+  const d=new Date(h.date+'T12:00:00');
+  const lab=d.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
+  const trackStyle=pct<100?' style="background:var(--incomplete-track)"':'';
+  const liveTag=h.live?' <span style="color:var(--purple);font-size:9px;letter-spacing:.06em">· LIVE</span>':'';
+  const recoveredTag=h.autoRecovered?' <span style="color:var(--amber);font-size:9px;letter-spacing:.06em" title="This day rolled over before you clicked Save & close day — recovered automatically from your raw activity.">· AUTO-RECOVERED</span>':'';
+  return`<div class="hr"><span style="color:var(--text2);font-family:var(--mono);font-size:11px;min-width:90px">${lab}${liveTag}${recoveredTag}</span><div class="hbw"${trackStyle}><div class="hbr" style="width:${pct}%"></div></div><span style="color:var(--text3);font-size:11px;font-family:var(--mono);min-width:82px;text-align:right">${h.done}/${h.total} · ${h.xp}XP</span></div>`;
+}
+function togglePrevHistory(){historyPrevOpen=!historyPrevOpen;renderHistory();}
+
+function renderHistory(){
+  const el=document.getElementById('hl');
+  const{done,tot,todXP}=stats();
+  const todayRow={date:TODAY,done,total:tot,xp:todXP,live:true};
+  const prevDays=getHist().filter(h=>h.date!==TODAY).slice().reverse();
+
+  let html=historyRowHtml(todayRow);
+  if(prevDays.length){
+    html+=`<button class="sd-link" onclick="togglePrevHistory()">${historyPrevOpen?'▲ Hide':'▼ Show'} ${prevDays.length} previous day${prevDays.length===1?'':'s'}</button>`;
+    if(historyPrevOpen)html+=prevDays.map(historyRowHtml).join('');
+  }
+  el.innerHTML=html;
+  const rows=getAllNotesData();
+
+  const sum=document.getElementById('hn-summary');
+  if(!rows.length){sum.innerHTML='<div style="color:var(--text3);font-size:13px;padding:.75rem 0">No notes yet.</div>';}
+  else sum.innerHTML=rows.map(r=>{
+    const d=new Date(r.date+'T12:00:00');
+    const lab=d.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
+    return`<div class="hr" style="cursor:pointer" onclick="jumpToNoteDay('${r.date}')" title="Jump to this day"><span style="color:var(--purple);font-family:var(--mono);font-size:11px;text-decoration:underline;text-underline-offset:2px">${lab}</span><span style="color:var(--text3);font-size:11px">${r.entries.length} entr${r.entries.length===1?'y':'ies'}</span></div>`;
+  }).join('');
+
+  const det=document.getElementById('hn-detail');
+  if(!rows.length){det.innerHTML='<div style="color:var(--text3);font-size:13px;padding:.75rem 0">No notes yet.</div>';}
+  else{
+    const allOpen=rows.every(r=>notesExpanded.has(r.date));
+    const toggleAll=`<button class="sd-link" style="border-top:none;padding:0 0 10px" onclick="toggleAllNotes(${allOpen})">${allOpen?'▲ Collapse all':'▼ Expand all'}</button>`;
+    det.innerHTML=toggleAll+rows.map(r=>{
+      const d=new Date(r.date+'T12:00:00');
+      const lab=d.toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'});
+      const isOpen=notesExpanded.has(r.date);
+      const body=isOpen?r.entries.map((n,i)=>`<div style="display:flex;justify-content:space-between;gap:8px;padding:4px 0">
+        <span style="font-size:13px;color:var(--text2);line-height:1.6;flex:1;min-width:0;overflow-wrap:anywhere;word-break:break-word;white-space:pre-wrap">${n.t?`<span style="color:var(--text3);font-family:var(--mono);font-size:11px;margin-right:6px">${x(n.t)}</span>`:''}${x(n.text)}</span>
+        ${r.date===TODAY?`<button style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:14px;flex-shrink:0" onclick="delNoteEntry(${i},'${r.date}')">&times;</button>`:''}</div>`).join('')
+        :'';
+      return`<div id="nd-${r.date}" style="padding:10px 0;border-bottom:1px solid var(--border)">
+        <div style="display:flex;justify-content:space-between;align-items:center;cursor:pointer" onclick="toggleNoteDay('${r.date}')">
+          <div style="font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--text3)">${lab} <span style="opacity:.7">· ${r.entries.length} entr${r.entries.length===1?'y':'ies'}</span></div>
+          <button style="background:none;border:none;color:var(--text3);cursor:pointer;font-size:11px;padding:2px 4px" onclick="event.stopPropagation();toggleNoteDay('${r.date}')">${isOpen?'▲':'▼'}</button>
+        </div>
+        ${isOpen?`<div style="margin-top:8px">${body}</div>`:''}
+      </div>`;
+    }).join('');
+  }
+}
+
+function toggleNoteDay(date){
+  if(notesExpanded.has(date))notesExpanded.delete(date);else notesExpanded.add(date);
+  renderHistory();
+}
+function toggleAllNotes(currentlyAllOpen){
+  if(currentlyAllOpen)notesExpanded.clear();
+  else getAllNotesData().forEach(r=>notesExpanded.add(r.date));
+  renderHistory();
+}
+function jumpToNoteDay(date){
+  notesExpanded.add(date);
+  renderHistory();
+  setTimeout(()=>{
+    const el=document.getElementById('nd-'+date);
+    if(el)el.scrollIntoView({behavior:'smooth',block:'start'});
+  },50);
+}
+
+// ── UI ────────────────────────────────────────────────────
+function switchTab(btn,name){
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+  btn.classList.add('active');document.getElementById('panel-'+name).classList.add('active');
+  const tb=document.querySelector('.tabs'),pn=document.getElementById('panel-'+name);
+  if(tb&&pn){const sticky=getComputedStyle(tb).position==='sticky';
+    const y=pn.getBoundingClientRect().top+scrollY-(sticky?tb.offsetHeight+18:12);
+    if(scrollY>y)scrollTo({top:Math.max(0,y),behavior:'instant'});}
+  if(name==='history')renderHistory();
+  if(name==='stats')renderStats();
+  if(name==='settings'){loadCfgForm();renderSList();renderDeadlines();renderBadHabitSettings();window.renderSyncCard&&renderSyncCard();window.renderPrayerSettings&&renderPrayerSettings();window.renderRemindSettings&&renderRemindSettings();window.showInstall&&showInstall();}
+  if(name==='dreams')renderDreams();
+  if(name==='roadmap')renderRoadmap();
+}
+
+function sysAlert(msg){
+  const t=document.createElement('div');t.className='sys-toast';t.textContent=String(msg);document.body.appendChild(t);
+  requestAnimationFrame(()=>t.classList.add('on'));setTimeout(()=>{t.classList.remove('on');setTimeout(()=>t.remove(),400);},4200);
+}
+function sysConfirm(msg){
+  return new Promise(res=>{
+    const o=document.createElement('div');o.className='sys-modal';
+    const b=document.createElement('div');b.className='sys-win';
+    b.innerHTML='<div class="sys-wt">[ SYSTEM ]</div><div class="sys-wm"></div><div class="sys-wb"><button class="btn" data-v="0">Cancel</button><button class="btn bp" data-v="1">Confirm</button></div>';
+    b.querySelector('.sys-wm').textContent=String(msg);o.appendChild(b);document.body.appendChild(o);
+    const done=v=>{o.remove();res(v);};
+    o.onclick=e=>{if(e.target===o)done(false);};
+    b.querySelectorAll('button').forEach(x=>x.onclick=()=>done(x.dataset.v==='1'));
+    b.querySelector('[data-v="1"]').focus();
+  });
+}
+const mk=(t,c)=>{const e=document.createElement(t);if(c)e.className=c;return e;};
+const x=s=>s?String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'):'';
+
+// ── ROADMAP (progress tracking only — never touches XP or streak) ──
+const RM_DEFAULT={"tracks": [{"id": "ai", "name": "AI Track", "color": "#8B5CF6", "note": "Topics 1-7 come first. Topic 7 matters most: a tester who can measure an AI beats someone who only prompts.", "topics": [{"id": "ai_1", "n": 1, "name": "Python basics for this work", "goal": "Functions, dictionaries, lists, loops, reading and writing files", "src": "Your own practice, ask me", "key": false, "status": "todo", "passedOn": null}, {"id": "ai_2", "n": 2, "name": "JSON and HTTP", "goal": "Read a JSON object, explain what a request and a response are", "src": "Ask me", "key": false, "status": "todo", "passedOn": null}, {"id": "ai_3", "n": 3, "name": "How an LLM works (simple level)", "goal": "Explain tokens, context window, temperature, why it makes mistakes", "src": "Hugging Face LLM Course, chapter 1", "key": false, "status": "todo", "passedOn": null}, {"id": "ai_4", "n": 4, "name": "Prompting", "goal": "Write a system prompt, give examples, ask for a fixed format", "src": "Claude Academy lessons", "key": false, "status": "todo", "passedOn": null}, {"id": "ai_5", "n": 5, "name": "Calling an API", "goal": "Send a message from Python and read the reply", "src": "Claude API course, free API", "key": false, "status": "todo", "passedOn": null}, {"id": "ai_6", "n": 6, "name": "Structured output", "goal": "Make the AI return clean JSON every time, and handle it when it does not", "src": "Claude API course", "key": false, "status": "todo", "passedOn": null}, {"id": "ai_7", "n": 7, "name": "Testing your AI", "goal": "Make a test list, score it, improve the prompt using the score", "src": "Ask me", "key": true, "status": "todo", "passedOn": null}, {"id": "ai_8", "n": 8, "name": "Tool use", "goal": "Let the AI call your own function", "src": "Claude API course", "key": false, "status": "todo", "passedOn": null}, {"id": "ai_9", "n": 9, "name": "Automation with n8n", "goal": "Connect a trigger, an AI step and a Google Sheet", "src": "n8n docs, ask me", "key": false, "status": "todo", "passedOn": null}, {"id": "ai_10", "n": 10, "name": "MCP", "goal": "Explain what it is and connect one tool", "src": "Claude Academy: Introduction to MCP", "key": false, "status": "todo", "passedOn": null}, {"id": "ai_11", "n": 11, "name": "Agents", "goal": "Explain the agent loop and build a small one", "src": "Hugging Face Agents Course, units 1-2", "key": false, "status": "todo", "passedOn": null}, {"id": "ai_12", "n": 12, "name": "Models in depth", "goal": "Transformers, tokenizers, fine-tuning basics", "src": "Hugging Face LLM Course, chapters 2-3", "key": false, "status": "todo", "passedOn": null}], "due": {"upTo": 7, "date": "2026-11-25"}}, {"id": "sec", "name": "AI Security (hobby)", "color": "#F472B6", "note": "", "topics": [{"id": "sec_1", "n": 1, "name": "Prompt injection", "goal": "Explain it and break your own tracker with it", "src": "", "key": false, "status": "todo", "passedOn": null}, {"id": "sec_2", "n": 2, "name": "Sensitive information disclosure", "goal": "Find what your app could leak", "src": "", "key": false, "status": "todo", "passedOn": null}, {"id": "sec_3", "n": 3, "name": "Excessive agency", "goal": "Limit what the AI is allowed to do", "src": "", "key": false, "status": "todo", "passedOn": null}, {"id": "sec_4", "n": 4, "name": "Supply chain", "goal": "List and pin everything your project depends on", "src": "", "key": false, "status": "todo", "passedOn": null}, {"id": "sec_5", "n": 5, "name": "Data and model poisoning", "goal": "Explain how bad data changes an AI", "src": "", "key": false, "status": "todo", "passedOn": null}, {"id": "sec_6", "n": 6, "name": "The rest of the OWASP LLM list", "goal": "Explain each one in one sentence", "src": "", "key": false, "status": "todo", "passedOn": null}, {"id": "sec_7", "n": 7, "name": "Agent and MCP security", "goal": "Explain the OWASP Agentic and MCP lists", "src": "", "key": false, "status": "todo", "passedOn": null}]}, {"id": "god", "name": "Godot 4 Game Dev (hobby)", "color": "#A78BFA", "note": "", "topics": [{"id": "god_1", "n": 1, "name": "Editor, scenes and nodes", "goal": "Make a scene and run it", "src": "", "key": false, "status": "todo", "passedOn": null}, {"id": "god_2", "n": 2, "name": "GDScript", "goal": "Move an object with code", "src": "", "key": false, "status": "todo", "passedOn": null}, {"id": "god_3", "n": 3, "name": "Input and screen edges", "goal": "Control it with keys and keep it on screen", "src": "", "key": false, "status": "todo", "passedOn": null}, {"id": "god_4", "n": 4, "name": "Collisions", "goal": "Detect a touch between two objects", "src": "", "key": false, "status": "todo", "passedOn": null}, {"id": "god_5", "n": 5, "name": "Score, timer, restart", "goal": "A full round of a game", "src": "", "key": false, "status": "todo", "passedOn": null}, {"id": "god_6", "n": 6, "name": "Enemies or obstacles", "goal": "Something that can end the round", "src": "", "key": false, "status": "todo", "passedOn": null}, {"id": "god_7", "n": 7, "name": "Export", "goal": "Make a build another person can open", "src": "", "key": false, "status": "todo", "passedOn": null}]}]};
+const getRM=()=>{const r=_g('hs:roadmap',null);return(r&&Array.isArray(r.tracks))?r:JSON.parse(JSON.stringify(RM_DEFAULT));};
+const setRM=v=>_s('hs:roadmap',v);
+const RM_LBL={todo:'Not started',learning:'Learning',passed:'Passed'},RM_NEXT={todo:'learning',learning:'passed',passed:'todo'};
+function rmToday(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function rmDays(ds){const[a,b,c]=ds.split('-').map(Number),n=new Date();return Math.round((new Date(a,b-1,c)-new Date(n.getFullYear(),n.getMonth(),n.getDate()))/864e5);}
+const rmEdit=new Set();let rmNew=false;
+const rmUid=()=>'x'+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+const rmRenum=T=>T.topics.forEach((z,i)=>z.n=i+1);
+function rmMut(fn,keep){const R=getRM();fn(R);setRM(R);if(!keep)renderRoadmap();}
+function rmIn(val,ph,on,tag){const e=mk(tag||'input',tag?'nta':'inf');if(!tag)e.type='text';e.value=val||'';e.placeholder=ph||'';e.oninput=()=>on(e.value.trim());if(tag)e.style.minHeight='64px';return e;}
+function rmBtn(txt,cls,fn,title){const b=mk('button',cls);b.innerHTML=txt;b.onclick=fn;if(title)b.title=title;return b;}
+function rmAsk(b,fn){if(b.dataset.arm){fn();return;}b.dataset.arm=1;const o=b.innerHTML;b.textContent='Tap again to confirm';setTimeout(()=>{delete b.dataset.arm;b.innerHTML=o;},3500);}
+function rmStorageOK(){try{localStorage.setItem('hs:_t','1');localStorage.removeItem('hs:_t');return true;}catch(e){return false;}}
+function rmMove(arr,i,d){const j=i+d;if(j<0||j>=arr.length)return;[arr[i],arr[j]]=[arr[j],arr[i]];}
+function rmParse(txt){return txt.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const p=l.split('|');return{name:p[0].trim(),goal:(p[1]||'').trim()};});}
+function rmNewForm(root){
+  const c=mk('div','card');c.innerHTML='<div class="rm-tn" style="margin-bottom:12px">New roadmap</div>';
+  const name=rmIn('','Name, e.g. Guitar, IELTS, Drawing',()=>{}),col=mk('input','rm-col');col.type='color';col.value='#06B6D4';
+  const r=mk('div','rm-row');r.appendChild(name);r.appendChild(col);c.appendChild(r);
+  const t=rmIn('','Topics, one per line. Optional goal after a bar:\nChords | play 4 chords cleanly\nStrumming',()=>{},'textarea');t.style.marginTop='10px';c.appendChild(t);
+  const row=mk('div','rm-add');
+  row.appendChild(rmBtn('Create roadmap','btn bp',()=>{const n=name.value.trim();if(!n){name.focus();return;}
+    rmMut(R=>{const T={id:rmUid(),name:n,color:col.value,note:'',topics:[]};rmParse(t.value).forEach(p=>T.topics.push({id:rmUid(),n:0,name:p.name,goal:p.goal,src:'',key:false,status:'todo',passedOn:null}));rmRenum(T);R.tracks.push(T);rmEdit.add(T.id);});rmNew=false;renderRoadmap();}));
+  row.appendChild(rmBtn('Cancel','btn',()=>{rmNew=false;renderRoadmap();}));
+  c.appendChild(row);root.appendChild(c);setTimeout(()=>name.focus(),0);
+}
+function rmEditBox(card,t,ti,R){
+  const bx=mk('div','rm-eb');
+  const r1=mk('div','rm-row');r1.appendChild(rmIn(t.name,'Roadmap name',v=>{if(v)rmMut(Z=>{Z.tracks[ti].name=v;},true);}));
+  const col=mk('input','rm-col');col.type='color';col.value=t.color||'#8B5CF6';col.onchange=()=>rmMut(Z=>{Z.tracks[ti].color=col.value;});r1.appendChild(col);bx.appendChild(r1);
+  const note=rmIn(t.note,'Note or why this matters (optional)',v=>rmMut(Z=>{Z.tracks[ti].note=v;},true),'textarea');note.style.margin='10px 0';bx.appendChild(note);
+  const d=mk('div','rm-row');d.innerHTML='<span class="il" style="margin:0">Deadline: topics 1–</span>';
+  const up=mk('input','inf');up.type='number';up.min=1;up.style.width='70px';up.value=t.due?t.due.upTo:t.topics.length;
+  const dt=mk('input','inf');dt.type='date';dt.value=t.due?t.due.date:'';
+  const sv=()=>rmMut(Z=>{if(dt.value)Z.tracks[ti].due={upTo:Math.max(1,+up.value||1),date:dt.value};else delete Z.tracks[ti].due;});
+  up.onchange=dt.onchange=sv;d.appendChild(up);d.appendChild(dt);bx.appendChild(d);
+  const ac=mk('div','rm-add');
+  ac.appendChild(rmBtn('↑ Move up','btn bs',()=>rmMut(Z=>rmMove(Z.tracks,ti,-1))));
+  ac.appendChild(rmBtn('↓ Move down','btn bs',()=>rmMut(Z=>rmMove(Z.tracks,ti,1))));
+  ac.appendChild(rmBtn('Delete roadmap','btn bs rm-danger',e=>rmAsk(e.currentTarget,()=>rmMut(Z=>{Z.tracks.splice(ti,1);}))));
+  bx.appendChild(ac);card.appendChild(bx);
+}
+function renderRoadmap(){
+  const rm=getRM(),root=document.getElementById('rm-root');root.innerHTML='';
+  if(!rmStorageOK()){const w=mk('div','rm-due');w.style.cssText='display:block;margin-bottom:12px;padding:10px 14px;border-radius:12px;color:#F87171;border-color:rgba(239,68,68,.5)';w.textContent='Your browser is blocking storage here, so changes will not be saved. Open this file directly in Chrome or Edge instead of a preview window.';root.appendChild(w);}
+  const all=rm.tracks.flatMap(t=>t.topics),passed=all.filter(t=>t.status==='passed').length,pct=all.length?Math.round(passed/all.length*100):0;
+  let now=null,nt=null;
+  for(const t of rm.tracks){const f=t.topics.find(p=>p.status==='learning');if(f){now=f;nt=t;break;}}
+  if(!now)for(const t of rm.tracks){const f=t.topics.find(p=>p.status==='todo');if(f){now=f;nt=t;break;}}
+  const top=mk('div','card');
+  top.innerHTML='<div class="rm-top"><div><div class="lbl">Overall progress</div><div class="rm-big">'+pct+'%</div></div><div class="rm-now"><div class="lbl">'+(now&&now.status==='learning'?'Learning now':'Start next')+'</div>'+(now?'<b>Topic '+now.n+': '+x(now.name)+'</b><div class="rm-note" style="margin:2px 0 0;color:'+nt.color+'">'+x(nt.name)+'</div>':'<b>'+(all.length?'Every topic passed':'No topics yet')+'</b>')+'</div></div><div class="rm-bar" style="color:#8B5CF6"><div style="width:'+pct+'%;background:linear-gradient(90deg,#7c3aed,#06b6d4)"></div></div><div class="rm-note">'+passed+' of '+all.length+' topics passed. Passing a topic only tracks progress, it gives no XP.</div>';
+  const nb=rmBtn('+ New roadmap','btn bp',()=>{rmNew=true;renderRoadmap();});nb.style.marginTop='14px';top.appendChild(nb);
+  root.appendChild(top);
+  if(rmNew)rmNewForm(root);
+  if(!rm.tracks.length){const e=mk('div','rm-note');e.style.padding='1rem';e.textContent='No roadmaps yet. Create one for any skill or hobby you want to learn.';root.appendChild(e);}
+  rm.tracks.forEach((t,ti)=>{
+    const ed=rmEdit.has(t.id),done=t.topics.filter(p=>p.status==='passed').length,card=mk('div','card');
+    let due='';
+    if(t.due){const left=t.topics.filter(p=>p.n<=t.due.upTo&&p.status!=='passed').length,dd=rmDays(t.due.date);
+      due=left?'<div class="rm-due">Topics 1-'+t.due.upTo+': '+left+' left · '+(dd>=0?dd+' days to go':Math.abs(dd)+' days overdue')+'</div>':'<div class="rm-due" style="color:#34D399;border-color:rgba(16,185,129,.5)">Topics 1-'+t.due.upTo+' done</div>';}
+    const h=mk('div','rm-th');h.innerHTML='<div class="rm-tn"><div class="dot" style="background:'+t.color+';color:'+t.color+'"></div>'+x(t.name)+'</div>';
+    const rt=mk('div','rm-rt');rt.innerHTML='<span class="rm-cnt">'+done+'/'+t.topics.length+'</span>';
+    rt.appendChild(rmBtn(ed?'Done':'Edit','btn bs',()=>{ed?rmEdit.delete(t.id):rmEdit.add(t.id);renderRoadmap();}));
+    h.appendChild(rt);card.appendChild(h);
+    card.insertAdjacentHTML('beforeend','<div class="rm-bar" style="color:'+t.color+';margin-top:6px"><div style="width:'+(t.topics.length?Math.round(done/t.topics.length*100):0)+'%;background:'+t.color+'"></div></div>'+(t.note&&!ed?'<div class="rm-note">'+x(t.note)+'</div>':'')+(ed?'':due));
+    if(ed)rmEditBox(card,t,ti,rm);
+    t.topics.forEach((p,pi)=>{
+      const r=mk('div','rm-t '+p.status);r.appendChild(Object.assign(mk('div','rm-n'),{textContent:p.n}));
+      if(!ed){
+        const bd=mk('div','rm-b');bd.innerHTML='<b>'+x(p.name)+(p.key?'<em class="rm-k">KEY</em>':'')+'</b>'+(p.goal?'<span>'+x(p.goal)+'</span>':'')+(p.src?'<i>'+x(p.src)+'</i>':'')+(p.passedOn?'<i> · passed '+p.passedOn+'</i>':'');r.appendChild(bd);
+        r.appendChild(rmBtn(RM_LBL[p.status],'rm-s '+p.status,()=>rmMut(Z=>{const P=Z.tracks[ti].topics[pi];P.status=RM_NEXT[P.status];P.passedOn=P.status==='passed'?rmToday():null;})));
+      }else{
+        const bd=mk('div','rm-b');
+        bd.appendChild(rmIn(p.name,'Topic name',v=>{if(v)rmMut(Z=>{Z.tracks[ti].topics[pi].name=v;},true);}));
+        const g=rmIn(p.goal,'What you must be able to do',v=>rmMut(Z=>{Z.tracks[ti].topics[pi].goal=v;},true));g.style.marginTop='6px';bd.appendChild(g);
+        const sr=rmIn(p.src,'Source / resource (optional)',v=>rmMut(Z=>{Z.tracks[ti].topics[pi].src=v;},true));sr.style.marginTop='6px';bd.appendChild(sr);r.appendChild(bd);
+        const ctl=mk('div','rm-ctl');
+        ctl.appendChild(rmBtn('↑','btn bs',()=>rmMut(Z=>{rmMove(Z.tracks[ti].topics,pi,-1);rmRenum(Z.tracks[ti]);})));
+        ctl.appendChild(rmBtn('↓','btn bs',()=>rmMut(Z=>{rmMove(Z.tracks[ti].topics,pi,1);rmRenum(Z.tracks[ti]);})));
+        ctl.appendChild(rmBtn('KEY','btn bs'+(p.key?' bp':''),()=>rmMut(Z=>{Z.tracks[ti].topics[pi].key=!Z.tracks[ti].topics[pi].key;}),'Mark as most important'));
+        ctl.appendChild(rmBtn('×','btn bs rm-danger',e=>rmAsk(e.currentTarget,()=>rmMut(Z=>{Z.tracks[ti].topics.splice(pi,1);rmRenum(Z.tracks[ti]);})),'Delete topic'));
+        r.appendChild(ctl);
+      }
+      card.appendChild(r);
+    });
+    const ad=mk('div','rm-add'),inp=mk('input','inf');inp.placeholder='Add a topic to '+t.name+'…';
+    const add=()=>{const v=inp.value.trim();if(!v)return;rmMut(Z=>{const T=Z.tracks[ti];T.topics.push({id:rmUid(),n:T.topics.length+1,name:v,goal:'',src:'',key:false,status:'todo',passedOn:null});});};
+    inp.onkeydown=e=>{if(e.key==='Enter')add();};ad.appendChild(inp);ad.appendChild(rmBtn('Add','btn bp',add));card.appendChild(ad);root.appendChild(card);
+  });
+}
+
+// ── DREAMS ────────────────────────────────────────────────
+// Ships empty — add your own dreams, goals, and quotes from the Dreams tab.
+const DEFAULT_DREAMS=[];
+const DEFAULT_GOALS=[];
+const DEFAULT_QUOTES=[];
+
+const getDreams=()=>_g('hs:dreams',JSON.parse(JSON.stringify(DEFAULT_DREAMS)));
+const setDreams=v=>_s('hs:dreams',v);
+const getGoals=()=>_g('hs:goals',JSON.parse(JSON.stringify(DEFAULT_GOALS)));
+const setGoals=v=>_s('hs:goals',v);
+const getQuotes=()=>_g('hs:quotes',JSON.parse(JSON.stringify(DEFAULT_QUOTES)));
+const setQuotes=v=>_s('hs:quotes',v);
+
+function renderDreams(){
+  renderDreamSection('dreams-list','What this is all for',getDreams,setDreams,'dreams');
+  renderDreamSection('goals-list','Active goals',getGoals,setGoals,'goals');
+  renderQuotes();
+}
+
+function renderDreamSection(elId,title,getter,setter,key){
+  const el=document.getElementById(elId);if(!el)return;
+  const items=getter();
+  const card=mk('div','card');
+
+  // Title
+  const lbl=mk('div','lbl');lbl.textContent=title;card.appendChild(lbl);
+
+  // Items
+  items.forEach((item,i)=>{
+    const row=mk('div','di');
+    row.innerHTML=`<div style="font-size:18px;flex-shrink:0;margin-top:1px">${x(item.icon)}</div>
+      <div style="flex:1;padding-right:1.5rem;min-width:0;overflow-wrap:anywhere;word-break:break-word">
+        <div style="font-weight:500;color:var(--text);margin-bottom:2px">${x(item.title)}</div>
+        <div style="font-size:12px;color:var(--text3)">${x(item.desc)}</div>
+      </div>`;
+    const del=mk('button','di-del');del.innerHTML='&times;';del.title='Delete';
+    del.onclick=async ()=>{
+      if(!(await sysConfirm('Remove "'+item.title+'"?')))return;
+      const updated=getter().filter((_,j)=>j!==i);
+      setter(updated);renderDreams();
+    };
+    row.appendChild(del);
+    card.appendChild(row);
+  });
+
+  // Add form
+  const addWrap=mk('div','dream-add');
+  const addLbl=mk('div','lbl');addLbl.textContent='Add new';addWrap.appendChild(addLbl);
+
+  const iconRow=mk('div','dream-inp-row');
+  const iconInp=mk('input','icon-inp');iconInp.type='text';iconInp.placeholder='🌟';iconInp.maxLength=2;
+  const titleInp=mk('input','inf');titleInp.type='text';titleInp.placeholder='Title';titleInp.maxLength=80;titleInp.style.cssText='margin-bottom:0;flex:1';
+  iconRow.appendChild(iconInp);iconRow.appendChild(titleInp);addWrap.appendChild(iconRow);
+
+  const descInp=mk('input','inf');descInp.type='text';descInp.placeholder='Short description';descInp.maxLength=200;
+  addWrap.appendChild(descInp);
+
+  const addBtn=mk('button','btn bp');addBtn.textContent='+ Add';
+  addBtn.onclick=()=>{
+    const icon=iconInp.value.trim()||'⭐';
+    const title2=titleInp.value.trim();
+    const desc=descInp.value.trim();
+    if(!title2){titleInp.focus();return;}
+    const updated=getter();
+    updated.push({id:key+'_'+Date.now(),icon,title:title2,desc});
+    setter(updated);
+    iconInp.value='';titleInp.value='';descInp.value='';
+    renderDreams();
+  };
+  // Enter on desc triggers add
+  descInp.onkeydown=e=>{if(e.key==='Enter')addBtn.click();};
+  addWrap.appendChild(addBtn);
+  card.appendChild(addWrap);
+
+  el.innerHTML='';el.appendChild(card);
+}
+
+function renderQuotes(){
+  const el=document.getElementById('quotes-list');if(!el)return;
+  const items=getQuotes();
+  const card=mk('div','card');
+
+  const lbl=mk('div','lbl');lbl.textContent='Motivational quotes';card.appendChild(lbl);
+
+  items.forEach((item,i)=>{
+    const row=mk('div','di');
+    row.innerHTML=`<div style="font-size:18px;flex-shrink:0;margin-top:1px">${x(item.icon)}</div>
+      <div style="flex:1;padding-right:1.5rem;min-width:0;overflow-wrap:anywhere;word-break:break-word">
+        <div style="font-weight:500;color:var(--text);margin-bottom:2px;font-style:italic">"${x(item.quote)}"</div>
+        ${item.author?`<div style="font-size:12px;color:var(--text3)">— ${x(item.author)}</div>`:''}
+      </div>`;
+    const del=mk('button','di-del');del.innerHTML='&times;';del.title='Delete';
+    del.onclick=async ()=>{
+      if(!(await sysConfirm('Remove this quote?')))return;
+      const updated=getQuotes().filter((_,j)=>j!==i);
+      setQuotes(updated);renderQuotes();
+    };
+    row.appendChild(del);
+    card.appendChild(row);
+  });
+
+  const addWrap=mk('div','dream-add');
+  const addLbl=mk('div','lbl');addLbl.textContent='Add new';addWrap.appendChild(addLbl);
+
+  const iconRow=mk('div','dream-inp-row');
+  const iconInp=mk('input','icon-inp');iconInp.type='text';iconInp.placeholder='💬';iconInp.maxLength=2;
+  const quoteInp=mk('input','inf');quoteInp.type='text';quoteInp.placeholder='Quote';quoteInp.maxLength=220;quoteInp.style.cssText='margin-bottom:0;flex:1';
+  iconRow.appendChild(iconInp);iconRow.appendChild(quoteInp);addWrap.appendChild(iconRow);
+
+  const authorInp=mk('input','inf');authorInp.type='text';authorInp.placeholder='Author (optional)';authorInp.maxLength=80;
+  addWrap.appendChild(authorInp);
+
+  const addBtn=mk('button','btn bp');addBtn.textContent='+ Add';
+  addBtn.onclick=()=>{
+    const icon=iconInp.value.trim()||'💬';
+    const quote=quoteInp.value.trim();
+    const author=authorInp.value.trim();
+    if(!quote){quoteInp.focus();return;}
+    const updated=getQuotes();
+    updated.push({id:'q_'+Date.now(),icon,quote,author});
+    setQuotes(updated);
+    iconInp.value='';quoteInp.value='';authorInp.value='';
+    renderQuotes();
+  };
+  authorInp.onkeydown=e=>{if(e.key==='Enter')addBtn.click();};
+  addWrap.appendChild(addBtn);
+  card.appendChild(addWrap);
+
+  el.innerHTML='';el.appendChild(card);
+}
+
+// ── DEADLINES ────────────────────────────────────────────
+let deadlinesPassedOpen=false;
+function toggleDeadlinesPassed(){deadlinesPassedOpen=!deadlinesPassedOpen;renderDeadlines();}
+
+function renderDeadlines(){
+  const el=document.getElementById('deadlines-list');if(!el)return;
+  const all=getDeadlines();
+  const upcoming=all.filter(d=>d.date>=TODAY).sort((a,b)=>a.date.localeCompare(b.date));
+  const passed=all.filter(d=>d.date<TODAY).sort((a,b)=>b.date.localeCompare(a.date));
+
+  const wrap=mk('div');
+
+  if(!upcoming.length&&!passed.length){
+    const empty=mk('div');
+    empty.style.cssText='color:var(--text3);font-size:13px;padding:.5rem 0 1rem';
+    empty.textContent='No deadlines yet — add one below.';
+    wrap.appendChild(empty);
+  }
+
+  upcoming.forEach(dl=>{
+    const row=mk('div','di');
+    const dlab=new Date(dl.date+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+    row.innerHTML=`<div style="font-size:18px;flex-shrink:0;margin-top:1px">${x(dl.icon||'⏳')}</div>
+      <div style="flex:1;padding-right:1.5rem;min-width:0;overflow-wrap:anywhere;word-break:break-word">
+        <div style="font-weight:500;color:var(--text);margin-bottom:2px">${x(dl.label)}${dl.color?` <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${dl.color};margin-left:2px"></span>`:''}</div>
+        <div style="font-size:12px;color:var(--text3)">${dlab}${dl.subtext?' · '+x(dl.subtext):''}</div>
+      </div>`;
+    const del=mk('button','di-del');del.innerHTML='&times;';del.title='Delete';
+    del.onclick=async ()=>{
+      if(!(await sysConfirm('Remove "'+dl.label+'"?')))return;
+      setDeadlines(getDeadlines().filter(d=>d.id!==dl.id));
+      renderDeadlines();renderCD();
+    };
+    row.appendChild(del);
+    wrap.appendChild(row);
+  });
+
+  if(passed.length){
+    const toggle=mk('button','sd-link');
+    toggle.textContent=(deadlinesPassedOpen?'▲ Hide':'▼ Show')+' '+passed.length+' passed';
+    toggle.onclick=toggleDeadlinesPassed;
+    wrap.appendChild(toggle);
+    if(deadlinesPassedOpen){
+      passed.forEach(dl=>{
+        const row=mk('div','di');
+        row.style.opacity='.55';
+        const dlab=new Date(dl.date+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+        row.innerHTML=`<div style="font-size:18px;flex-shrink:0;margin-top:1px">${x(dl.icon||'⏳')}</div>
+          <div style="flex:1;padding-right:1.5rem;min-width:0;overflow-wrap:anywhere;word-break:break-word">
+            <div style="font-weight:500;color:var(--text);margin-bottom:2px">${x(dl.label)}</div>
+            <div style="font-size:12px;color:var(--text3)">${dlab} · Passed${dl.subtext?' · '+x(dl.subtext):''}</div>
+          </div>`;
+        const del=mk('button','di-del');del.innerHTML='&times;';del.title='Delete';
+        del.onclick=async ()=>{
+          if(!(await sysConfirm('Remove "'+dl.label+'"?')))return;
+          setDeadlines(getDeadlines().filter(d=>d.id!==dl.id));
+          renderDeadlines();
+        };
+        row.appendChild(del);
+        wrap.appendChild(row);
+      });
+    }
+  }
+
+  // Add-new form
+  const addWrap=mk('div','dream-add');
+  const addLbl=mk('div','lbl');addLbl.textContent='Add new';addWrap.appendChild(addLbl);
+
+  const row1=mk('div','dream-inp-row');
+  const iconInp=mk('input','icon-inp');iconInp.type='text';iconInp.placeholder='⏳';iconInp.maxLength=2;
+  const labelInp=mk('input','inf');labelInp.type='text';labelInp.placeholder='e.g. Final Exam';labelInp.maxLength=60;labelInp.style.cssText='margin-bottom:0;flex:1';
+  row1.appendChild(iconInp);row1.appendChild(labelInp);addWrap.appendChild(row1);
+
+  const dateInp=mk('input','inf');dateInp.type='date';addWrap.appendChild(dateInp);
+
+  const subInp=mk('input','inf');subInp.type='text';subInp.placeholder='Subtext (optional)';subInp.maxLength=100;addWrap.appendChild(subInp);
+
+  if(dlColor===null)dlColor=COLORS[0];
+  const swLbl=mk('div','il');swLbl.textContent='Color';addWrap.appendChild(swLbl);
+  const sww=mk('div','sww');
+  sww.innerHTML=COLORS.map(c=>`<div class="sw${c===dlColor?' sel':''}" style="background:${c}" onclick="pickDlColor(this,'${c}')"></div>`).join('');
+  addWrap.appendChild(sww);
+
+  const addBtn=mk('button','btn bp');addBtn.textContent='+ Add deadline';
+  addBtn.onclick=()=>{
+    const icon=iconInp.value.trim()||'⏳';
+    const label=labelInp.value.trim();
+    const date=dateInp.value;
+    const subtext=subInp.value.trim();
+    if(!label){labelInp.focus();return;}
+    if(!date){dateInp.focus();return;}
+    const list=getDeadlines();
+    list.push({id:'dl_'+Date.now(),label,date,subtext,icon,color:dlColor});
+    setDeadlines(list);
+    iconInp.value='';labelInp.value='';dateInp.value='';subInp.value='';
+    renderDeadlines();renderCD();
+  };
+  addWrap.appendChild(addBtn);
+  wrap.appendChild(addWrap);
+
+  el.innerHTML='';el.appendChild(wrap);
+}
+function pickDlColor(el,c){dlColor=c;el.parentElement.querySelectorAll('.sw').forEach(s=>s.classList.remove('sel'));el.classList.add('sel');}
+
+// ── BAD HABITS SETTINGS ──────────────────────────────────
+function renderBadHabitSettings(){
+  const el=document.getElementById('badhabits-list');if(!el)return;
+  const habits=getBadHabits();
+  const wrap=mk('div');
+
+  if(!habits.length){
+    const empty=mk('div');
+    empty.style.cssText='color:var(--text3);font-size:13px;padding:.5rem 0 1rem';
+    empty.textContent='No bad habits tracked yet — add one below.';
+    wrap.appendChild(empty);
+  }
+
+  habits.forEach(h=>{
+    const row=mk('div','di');
+    row.innerHTML=`<div style="font-size:18px;flex-shrink:0;margin-top:1px">${x(h.icon||'⚠️')}</div>
+      <div style="flex:1;padding-right:1.5rem;min-width:0;overflow-wrap:anywhere;word-break:break-word">
+        <div style="font-weight:500;color:var(--text)">${x(h.name)}${h.color?` <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${h.color};margin-left:2px"></span>`:''}</div>
+      </div>`;
+    const del=mk('button','di-del');del.innerHTML='&times;';del.title='Delete';
+    del.onclick=async ()=>{
+      if(!(await sysConfirm('Remove "'+h.name+'"? Past history entries that already mention it are kept.')))return;
+      setBadHabits(getBadHabits().filter(x=>x.id!==h.id));
+      const checked=getBadChecks().filter(id=>id!==h.id);setBadChecks(checked);
+      renderBadHabitSettings();renderBadHabits();renderCard();
+    };
+    row.appendChild(del);
+    wrap.appendChild(row);
+  });
+
+  const addWrap=mk('div','dream-add');
+  const addLbl=mk('div','lbl');addLbl.textContent='Add new';addWrap.appendChild(addLbl);
+
+  const row1=mk('div','dream-inp-row');
+  const iconInp=mk('input','icon-inp');iconInp.type='text';iconInp.placeholder='⚠️';iconInp.maxLength=2;
+  const nameInp=mk('input','inf');nameInp.type='text';nameInp.placeholder='e.g. Doomscrolling';nameInp.maxLength=40;nameInp.style.cssText='margin-bottom:0;flex:1';
+  row1.appendChild(iconInp);row1.appendChild(nameInp);addWrap.appendChild(row1);
+
+  if(bhColor===null)bhColor=COLORS[5];
+  const swLbl=mk('div','il');swLbl.textContent='Color';addWrap.appendChild(swLbl);
+  const sww=mk('div','sww');
+  sww.innerHTML=COLORS.map(c=>`<div class="sw${c===bhColor?' sel':''}" style="background:${c}" onclick="pickBhColor(this,'${c}')"></div>`).join('');
+  addWrap.appendChild(sww);
+
+  const addBtn=mk('button','btn bp');addBtn.textContent='+ Add bad habit';
+  addBtn.onclick=()=>{
+    const icon=iconInp.value.trim()||'⚠️';
+    const name=nameInp.value.trim();
+    if(!name){nameInp.focus();return;}
+    const list=getBadHabits();
+    list.push({id:'bh_'+Date.now(),name,icon,color:bhColor});
+    setBadHabits(list);
+    iconInp.value='';nameInp.value='';
+    renderBadHabitSettings();renderBadHabits();
+  };
+  addWrap.appendChild(addBtn);
+  wrap.appendChild(addWrap);
+
+  el.innerHTML='';el.appendChild(wrap);
+}
+function pickBhColor(el,c){bhColor=c;el.parentElement.querySelectorAll('.sw').forEach(s=>s.classList.remove('sel'));el.classList.add('sel');}
+
+// ── STATS TAB ────────────────────────────────────────────
+// All hand-built SVG — no chart library, keeps the app a single offline file.
+
+let totalsPeriod='day';
+function setTotalsPeriod(p){
+  totalsPeriod=p;
+  ['day','week','month','year'].forEach(k=>document.getElementById('tpb-'+k).classList.toggle('sel',k===p));
+  renderTotalsChart();
+}
+
+// v14: last-7-days review
+function weeklyData(){
+  const map=statsDailyMap(),days=[];
+  let d=TODAY;for(let i=0;i<7;i++){days.unshift(d);d=dayBefore(d);}
+  const w={days,done:0,total:0,xp:0,active:0,bad:0,subj:{},badN:{}};
+  days.forEach(ds=>{const r=map[ds];if(!r)return;
+    w.done+=r.done||0;w.total+=r.total||0;w.xp+=r.xp||0;if((r.done||0)>0)w.active++;w.bad+=r.badCount||0;
+    (r.bySubject||[]).forEach(s=>{const o=w.subj[s.name]||(w.subj[s.name]={done:0,total:0});o.done+=s.done;o.total+=s.total;});
+    (r.badHabits||[]).forEach(h=>{w.badN[h.name]=(w.badN[h.name]||0)+1;});
+  });
+  return w;
+}
+function renderWeekly(){
+  const el=document.getElementById('stat-week');if(!el)return;
+  const w=weeklyData(),pct=w.total?Math.round(w.done/w.total*100):0;
+  el.innerHTML='<div class="sg" style="grid-template-columns:repeat(4,1fr)">'
+    +'<div class="st"><div class="sv">'+w.active+'/7</div><div class="sl">Active days</div></div>'
+    +'<div class="st"><div class="sv">'+pct+'%</div><div class="sl">Tasks done</div></div>'
+    +'<div class="st"><div class="sv" style="color:var(--purple)">'+w.xp+'</div><div class="sl">XP</div></div>'
+    +'<div class="st"><div class="sv" style="color:var(--incomplete)">'+w.bad+'</div><div class="sl">Bad habits</div></div></div>';
+}
+function renderStats(){
+  renderWeekly();
+  window.renderInsights&&renderInsights();
+  renderHeatmap();
+  renderXPChart();
+  renderDailyOutputChart();
+  renderTotalsChart();
+  renderSubjectBreakdown();
+}
+
+// Merge saved history + today's live numbers into one lookup by date.
+function statsDailyMap(){
+  const map={};
+  getHist().forEach(h=>{map[h.date]={done:h.done,total:h.total,xp:h.xp,bySubject:h.bySubject,badCount:h.badCount||0,badHabits:h.badHabits||[]};});
+  const{done,tot,todXP,badCount}=stats();
+  map[TODAY]={done,total:tot,xp:todXP,bySubject:subjectBreakdownToday(),badCount,badHabits:badHabitsToday()};
+  return map;
+}
+
+function renderHeatmap(){
+  const el=document.getElementById('stat-heatmap');if(!el)return;
+  const map=statsDailyMap();
+  // Pure LOCAL arithmetic throughout — every date operation uses local Date methods
+  // consistently, so there's no local/UTC mixing anywhere in this variant.
+  const today=new Date(TODAY+'T00:00:00');
+  const end=new Date(today);
+  const start=new Date(end);start.setDate(start.getDate()-363); // ~52 weeks back
+  start.setDate(start.getDate()-start.getDay()); // snap back to the preceding Sunday
+
+  const vw=(typeof window!=='undefined'&&window.innerWidth)?window.innerWidth:9999;
+  const cell=vw<420?7:vw<820?9:11,gap=vw<420?2:3,step=cell+gap;
+  const weeks=Math.ceil(((end-start)/86400000+1)/7);
+  const w=weeks*step+30,h=7*step+20;
+
+  const purples=['rgba(255,255,255,.05)','rgba(139,92,246,.28)','rgba(139,92,246,.5)','rgba(139,92,246,.72)','#8B5CF6'];
+  const reds=['rgba(185,28,28,.28)','rgba(185,28,28,.45)','rgba(185,28,28,.65)','#B91C1C'];
+
+  let rects='';
+  let monthLabels='';
+  let lastMonth=-1;
+  for(let day=new Date(start);day<=end;day.setDate(day.getDate()+1)){
+    const ds=localDateStr(day);
+    const dow=day.getDay();
+    const weekIdx=Math.floor((day-start)/86400000/7);
+    const cx=30+weekIdx*step,cy=10+dow*step;
+    const rec=map[ds];
+    let fill=purples[0],tip=`${ds}: no data`;
+    if(rec&&(rec.total>0||rec.badCount>0)){
+      const badOutweighs=rec.badCount>0&&rec.badCount>=rec.done;
+      if(badOutweighs){
+        const rl=rec.badCount>=4?3:rec.badCount>=3?2:rec.badCount>=1?1:0;
+        fill=reds[rl];
+        tip=`${ds}: ${rec.badCount} bad habit${rec.badCount===1?'':'s'} outweighed ${rec.done}/${rec.total} done`;
+      }else{
+        const pct=rec.total?rec.done/rec.total:0;
+        const level=pct>=1?4:pct>=.67?3:pct>=.34?2:pct>0?1:0;
+        fill=purples[level];
+        tip=`${ds}: ${rec.done}/${rec.total} done`+(rec.badCount?` · ${rec.badCount} bad habit${rec.badCount===1?'':'s'}`:'');
+      }
+    }
+    rects+=`<rect x="${cx}" y="${cy}" width="${cell}" height="${cell}" rx="2" fill="${fill}"><title>${x(tip)}</title></rect>`;
+    if(dow===0&&day.getMonth()!==lastMonth){
+      lastMonth=day.getMonth();
+      const mlab=day.toLocaleDateString('en-US',{month:'short'});
+      monthLabels+=`<text x="${cx}" y="8" font-size="9" fill="var(--text3)" font-family="var(--mono)">${mlab}</text>`;
+    }
+  }
+  const dayLabels=['','Mon','','Wed','','Fri',''].map((l,i)=>l?`<text x="0" y="${10+i*step+9}" font-size="9" fill="var(--text3)" font-family="var(--mono)">${l}</text>`:'').join('');
+
+  el.innerHTML=`<div style="overflow-x:auto;overflow-y:hidden;max-width:100%;-webkit-overflow-scrolling:touch;touch-action:pan-x" id="heatmap-scroll"><svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" style="min-width:${w}px;display:block">${monthLabels}${dayLabels}${rects}</svg></div>
+    <div style="font-size:10px;color:var(--text3);margin-bottom:6px">Scroll to see earlier weeks →</div>
+    <div style="display:flex;align-items:center;gap:4px;margin-top:8px;font-size:10px;color:var(--text3);flex-wrap:wrap">
+      <span>Less</span>
+      <span style="width:9px;height:9px;border-radius:2px;background:rgba(255,255,255,.05);display:inline-block"></span>
+      <span style="width:9px;height:9px;border-radius:2px;background:rgba(139,92,246,.28);display:inline-block"></span>
+      <span style="width:9px;height:9px;border-radius:2px;background:rgba(139,92,246,.5);display:inline-block"></span>
+      <span style="width:9px;height:9px;border-radius:2px;background:rgba(139,92,246,.72);display:inline-block"></span>
+      <span style="width:9px;height:9px;border-radius:2px;background:#8B5CF6;display:inline-block"></span>
+      <span style="margin-left:4px">More</span>
+      <span style="margin-left:14px;width:9px;height:9px;border-radius:2px;background:#B91C1C;display:inline-block"></span>
+      <span>Bad habits outweighed the day</span>
+    </div>`;
+  // Show the current/most recent week by default — scroll back manually for older history.
+  // Deferred via double rAF: on a real device, scrollWidth can still reflect the OLD/empty
+  // layout in the same tick we just set innerHTML — reading it too early silently no-ops
+  // the scroll. Waiting for the next two paint frames guarantees layout has caught up.
+  const scroller=document.getElementById('heatmap-scroll');
+  if(scroller){
+    const doScroll=()=>{scroller.scrollLeft=scroller.scrollWidth;};
+    if(typeof requestAnimationFrame==='function'){
+      requestAnimationFrame(()=>requestAnimationFrame(doScroll));
+    }else{
+      setTimeout(doScroll,50);
+    }
+    setTimeout(doScroll,150); // extra safety net in case rAF still fires too early on some devices
+  }
+}
+
+function renderXPChart(){
+  const el=document.getElementById('stat-xpchart');if(!el)return;
+  const hist=getHist().filter(h=>h.date!==TODAY).sort((a,b)=>a.date.localeCompare(b.date));
+  const{totXP}=stats();
+  let cum=0;
+  const cumPoints=hist.map(h=>{cum=Math.max(0,cum+(h.xp||0));return{date:h.date,xp:cum};}); // floor matches how the real total is computed elsewhere
+  cumPoints.push({date:TODAY,xp:totXP});
+
+  if(cumPoints.length<2){
+    el.innerHTML='<div style="color:var(--text3);font-size:13px;padding:.75rem 0">Not enough history yet — save a few more days to see your XP trend.</div>';
+    return;
+  }
+
+  const W=680,H=180,padL=44,padB=22,padT=10,padR=10;
+  const t0=new Date(cumPoints[0].date+'T00:00:00').getTime();
+  const t1=new Date(cumPoints[cumPoints.length-1].date+'T00:00:00').getTime();
+  const span=Math.max(1,t1-t0);
+  const maxXP=Math.max(1,...cumPoints.map(p=>p.xp));
+
+  const xAt=p=>padL+((new Date(p.date+'T00:00:00').getTime()-t0)/span)*(W-padL-padR);
+  const yAt=p=>padT+(1-(p.xp/maxXP))*(H-padT-padB);
+
+  const linePts=cumPoints.map(p=>`${xAt(p).toFixed(1)},${yAt(p).toFixed(1)}`).join(' ');
+  const areaPts=`${padL},${H-padB} ${linePts} ${xAt(cumPoints[cumPoints.length-1]).toFixed(1)},${H-padB}`;
+
+  const gridY=[0,.25,.5,.75,1].map(f=>{
+    const y=padT+f*(H-padT-padB);
+    const val=Math.round(maxXP*(1-f));
+    return`<line x1="${padL}" y1="${y}" x2="${W-padR}" y2="${y}" stroke="var(--border)" stroke-width="1"/><text x="4" y="${y+3}" font-size="9" fill="var(--text3)" font-family="var(--mono)">${val}</text>`;
+  }).join('');
+
+  const firstLab=new Date(cumPoints[0].date+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'});
+  const lastLab='Today';
+
+  el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">
+    ${gridY}
+    <polygon points="${areaPts}" fill="rgba(139,92,246,.15)"/>
+    <polyline points="${linePts}" fill="none" stroke="#8B5CF6" stroke-width="2"/>
+    <text x="${padL}" y="${H-6}" font-size="10" fill="var(--text3)" font-family="var(--mono)">${x(firstLab)}</text>
+    <text x="${W-padR-32}" y="${H-6}" font-size="10" fill="var(--text3)" font-family="var(--mono)">${x(lastLab)}</text>
+  </svg>`;
+}
+
+// Day-over-day XP bars — theme color if that day matched/beat the day before, red if it dropped.
+// (Cumulative XP can never go down by definition, so "upgrade/degrade" only makes sense day-to-day.)
+function renderDailyOutputChart(){
+  const el=document.getElementById('stat-daily');if(!el)return;
+  const hist=getHist().filter(h=>h.date!==TODAY).sort((a,b)=>a.date.localeCompare(b.date));
+  const{todXP}=stats();
+  const pts=hist.map(h=>({date:h.date,xp:h.xp||0}));
+  pts.push({date:TODAY,xp:todXP});
+  const recent=pts.slice(-30); // last 30 saved days keeps bars readable
+
+  if(recent.length<2){
+    el.innerHTML='<div style="color:var(--text3);font-size:13px;padding:.75rem 0">Not enough history yet — save a few more days to see day-to-day changes.</div>';
+    return;
+  }
+
+  const W=680,H=140,padL=8,padB=8,padT=8,padR=8;
+  const maxAbs=Math.max(1,...recent.map(p=>Math.abs(p.xp)));
+  const baseline=padT+(H-padT-padB)/2;
+  const halfH=(H-padT-padB)/2;
+  const bw=(W-padL-padR)/recent.length;
+
+  const bars=recent.map((p,i)=>{
+    const prev=i>0?recent[i-1].xp:p.xp;
+    const barLen=Math.max(1,(Math.abs(p.xp)/maxAbs)*halfH);
+    const bx=padL+i*bw;
+    const by=p.xp>=0?baseline-barLen:baseline;
+    const color=p.xp<0?'var(--incomplete)':(p.xp>=prev?'#8B5CF6':'var(--incomplete)');
+    const dlab=new Date(p.date+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'});
+    return`<rect x="${(bx+1).toFixed(1)}" y="${by.toFixed(1)}" width="${Math.max(1,bw-2).toFixed(1)}" height="${barLen.toFixed(1)}" rx="2" fill="${color}"><title>${x(dlab+': '+p.xp+' XP')}</title></rect>`;
+  }).join('');
+  const baselineLine=`<line x1="${padL}" y1="${baseline}" x2="${W-padR}" y2="${baseline}" stroke="var(--border)" stroke-width="1"/>`;
+
+  el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">${baselineLine}${bars}</svg>`;
+}
+
+// Totals grouped by day/week/month/year, toggled via the buttons above the chart.
+function renderTotalsChart(){
+  const el=document.getElementById('stat-totals');if(!el)return;
+  const map=statsDailyMap();
+  const entries=Object.keys(map).map(ds=>({date:ds,xp:map[ds].xp||0})).sort((a,b)=>a.date.localeCompare(b.date));
+
+  if(!entries.length){
+    el.innerHTML='<div style="color:var(--text3);font-size:13px;padding:.75rem 0">No data yet.</div>';
+    return;
+  }
+
+  const keyFor={
+    day:e=>e.date,
+    week:e=>{const d=new Date(e.date+'T00:00:00');const day0=new Date(d);day0.setDate(d.getDate()-d.getDay());return localDateStr(day0);},
+    month:e=>e.date.slice(0,7),
+    year:e=>e.date.slice(0,4)
+  }[totalsPeriod];
+
+  const grouped={};
+  entries.forEach(e=>{const k=keyFor(e);grouped[k]=(grouped[k]||0)+e.xp;});
+  const keys=Object.keys(grouped).sort();
+  const recent=keys.slice(-24); // keep the bar count readable regardless of period
+
+  if(recent.length<2){
+    el.innerHTML='<div style="color:var(--text3);font-size:13px;padding:.75rem 0">Not enough history yet for this view — save a few more days to see totals build up.</div>';
+    return;
+  }
+
+  const labelFor={
+    day:k=>new Date(k+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}),
+    week:k=>'Wk of '+new Date(k+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric'}),
+    month:k=>new Date(k+'-01T12:00:00').toLocaleDateString('en-US',{month:'short',year:'2-digit'}),
+    year:k=>k
+  }[totalsPeriod];
+
+  const W=680,H=150,padL=8,padB=20,padT=8,padR=8;
+  const maxXP=Math.max(1,...recent.map(k=>grouped[k]));
+  const bw=(W-padL-padR)/recent.length;
+
+  const bars=recent.map((k,i)=>{
+    const val=grouped[k];
+    const bh=Math.max(1,(val/maxXP)*(H-padT-padB));
+    const bx=padL+i*bw,by=H-padB-bh;
+    return`<rect x="${(bx+1).toFixed(1)}" y="${by.toFixed(1)}" width="${Math.max(1,bw-2).toFixed(1)}" height="${bh.toFixed(1)}" rx="2" fill="#8B5CF6"><title>${x(labelFor(k)+': '+val+' XP')}</title></rect>`;
+  }).join('');
+
+  const firstLab=recent.length?labelFor(recent[0]):'';
+  const lastLab=recent.length?labelFor(recent[recent.length-1]):'';
+
+  el.innerHTML=`<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}">
+    ${bars}
+    <text x="${padL}" y="${H-4}" font-size="9" fill="var(--text3)" font-family="var(--mono)">${x(firstLab)}</text>
+    <text x="${W-padR-60}" y="${H-4}" font-size="9" fill="var(--text3)" font-family="var(--mono)">${x(lastLab)}</text>
+  </svg>`;
+}
+
+function renderSubjectBreakdown(){
+  const el=document.getElementById('stat-subjects');if(!el)return;
+  const map=statsDailyMap();
+  const trackedDays=Object.keys(map).length;
+
+  const agg={};
+  Object.values(map).forEach(rec=>{
+    (rec.bySubject||[]).forEach(s=>{
+      if(!agg[s.id])agg[s.id]={name:s.name,color:s.color,done:0,total:0,bad:false};
+      agg[s.id].done+=s.done;agg[s.id].total+=s.total;
+      agg[s.id].name=s.name;agg[s.id].color=s.color; // keep most recent name/color seen
+    });
+  });
+  const subjectRows=Object.values(agg).filter(s=>s.total>0).sort((a,b)=>b.total-a.total);
+
+  const badDaysCount=Object.values(map).filter(rec=>(rec.badCount||0)>0).length;
+  const hasBadHabits=getBadHabits().length>0;
+  const badPct=trackedDays?Math.round((badDaysCount/trackedDays)*100):0;
+
+  const dates=Object.keys(map).sort().reverse(); // most recent first
+  let clean=0;
+  for(const ds of dates){if((map[ds].badCount||0)===0)clean++;else break;}
+
+  if(!subjectRows.length&&!hasBadHabits){
+    el.innerHTML='<div style="color:var(--text3);font-size:13px;padding:.75rem 0">No data yet — this builds up as you save days going forward.</div>';
+    return;
+  }
+
+  const subjectHtml=subjectRows.map(s=>{
+    const pct=Math.round((s.done/s.total)*100);
+    return`<div style="padding:8px 0">
+      <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text2);margin-bottom:4px">
+        <span>${x(s.name)}</span><span style="color:var(--text3);font-family:var(--mono)">${s.done}/${s.total} · ${pct}%</span>
+      </div>
+      <div class="hbw"><div class="hbr" style="width:${pct}%;background:${s.color||'var(--purple)'}"></div></div>
+    </div>`;
+  }).join('');
+
+  const badHtml=`<div style="padding:8px 0">
+    <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--text2);margin-bottom:4px">
+      <span>⚠️ Days with a bad habit</span><span style="color:var(--text3);font-family:var(--mono)">${badDaysCount}/${trackedDays} days · ${badPct}%</span>
+    </div>
+    <div class="hbw"><div class="hbr" style="width:${badPct}%;background:var(--incomplete)"></div></div>
+  </div>`;
+
+  const cleanHtml=hasBadHabits?`<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0 12px;border-bottom:1px solid var(--border);margin-bottom:2px">
+    <span style="font-size:12px;color:var(--text3)">Current clean streak</span>
+    <span style="font-size:16px;font-weight:600;color:${clean>0?'var(--purple)':'var(--text3)'}">${clean} day${clean===1?'':'s'}</span>
+  </div>`:'';
+
+  const badHeading=hasBadHabits?`<div style="font-size:9px;letter-spacing:.1em;text-transform:uppercase;color:var(--incomplete);margin:14px 0 2px;padding-top:10px;border-top:1px solid var(--border)">⚠️ Bad Habits</div>`:'';
+
+  el.innerHTML=subjectHtml+(hasBadHabits?badHeading+cleanHtml+badHtml:'');
+}
+
+hsBoot(init);
+
+// v14: TODAY is fixed when the page loads. If the app stays open past midnight, reload so
+// the new day starts cleanly (an unsaved log line is kept on the day it was written).
+function checkDayRollover(){
+  if(localDateStr(new Date())===TODAY)return;
+  const ta=document.getElementById('nta');
+  if(ta&&ta.value.trim())addNoteEntry();
+  location.reload();
+}
+setInterval(checkDayRollover,30000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkDayRollover();});
+addEventListener('focus',checkDayRollover);
+
+// v14: keyboard shortcuts for PC — 1-6 tabs, D done, S skip, N write log, Ctrl/Cmd+Z undo
+document.addEventListener('keydown',e=>{
+  const t=e.target,typing=t&&(t.isContentEditable||/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+  if(typing||document.querySelector('.sys-modal'))return;
+  if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='z'){if(undoFn){e.preventDefault();undoFn();}return;}
+  if(e.ctrlKey||e.metaKey||e.altKey||e.repeat)return; // holding D must not complete the whole list
+  const k=e.key.toLowerCase(),tabs=[...document.querySelectorAll('.tab')];
+  if(/^[1-6]$/.test(k)){const b=tabs[+k-1];if(b){e.preventDefault();b.click();}return;}
+  const onToday=document.getElementById('panel-today').classList.contains('active');
+  if(!onToday)return;
+  if(k==='d'){const b=document.querySelector('#nextup .nb:not(.nb2)');if(b){e.preventDefault();b.click();}}
+  else if(k==='s'){const b=document.querySelector('#nextup .nb2');if(b){e.preventDefault();b.click();}}
+  else if(k==='n'){const ta=document.getElementById('nta');e.preventDefault();ta.scrollIntoView({behavior:'smooth',block:'center'});ta.focus({preventScroll:true});}
+});
