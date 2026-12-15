@@ -3,7 +3,7 @@
 //  · Rank colours: the whole interface takes the colour of your rank (E blue, D green,
 //    C violet ...). Ranks never end, so past the named ones the colours keep turning.
 //  · Penalty: lose a level or a rank and everything turns red. It stays red until you
-//    climb one level above where you fell. Only levelling up clears it.
+//    climb one level or one rank above where you fell.
 //  · Clock and greetings: the bar on top keeps the time and greets you by the time of day.
 //  · Warnings: marking a bad habit gets a warning, harder the more it happens.
 //  · Motivation: streak milestones and perfect days get a message from the System.
@@ -37,15 +37,16 @@ function watch(){
   const s=stats(),last=_g('hs:lastLv',null),ri=rankIndexForXP(s.totXP),lastRi=_g('hs:lastRi',null);let pen=getPen();
   const lostLv=typeof last==='number'&&s.level<last,lostRk=typeof lastRi==='number'&&ri<lastRi;
   if(lostLv||lostRk){
-    if(!pen){pen={at:s.level,from:typeof last==='number'?last:s.level,since:TODAY,why:lostRk?'rank':'level'};_s('hs:pen',pen);}
-    else{let ch=false;if(s.level<pen.at){pen.at=s.level;ch=true;}if(lostRk&&pen.why!=='rank'){pen.why='rank';ch=true;}if(ch)_s('hs:pen',pen);}
+    if(!pen){pen={at:s.level,ri,from:typeof last==='number'?last:s.level,since:TODAY,why:lostRk?'rank':'level'};_s('hs:pen',pen);}
+    else{let ch=false;if(s.level<pen.at){pen.at=s.level;ch=true;}if(!(pen.ri<=ri)){pen.ri=ri;ch=true;}if(lostRk&&pen.why!=='rank'){pen.why='rank';ch=true;}if(ch)_s('hs:pen',pen);}
   }
-  if(pen&&s.level>pen.at){localStorage.removeItem('hs:pen');pen=null;
+  if(pen&&typeof pen.ri!=='number'){pen.ri=ri;_s('hs:pen',pen);} // from before ranks were remembered
+  if(pen&&(s.level>pen.at||ri>pen.ri)){localStorage.removeItem('hs:pen');pen=null; // climb one level OR one rank
     setTimeout(()=>{if(window.hsBanner)hsBanner('PENALTY LIFTED','The System restores your colours. Stay on this path.','green');},1300);}
   if(last!==s.level)_s('hs:lastLv',s.level);if(lastRi!==ri)_s('hs:lastRi',ri);
   paint(hueFor(ri),!!pen);
   const bar=document.getElementById('pen-bar');
-  if(bar){bar.hidden=!pen;if(pen)bar.innerHTML='<b>Penalty</b><span>'+(pen.why==='rank'?'Rank':'Level')+' lost. Reach <b>Lv. '+(pen.at+1)+'</b> to restore the System.</span>';}
+  if(bar){bar.hidden=!pen;if(pen)bar.innerHTML='<b>Penalty</b><span>'+(pen.why==='rank'?'Rank':'Level')+' lost. Reach <b>Lv. '+(pen.at+1)+'</b> or <b>'+rankNameForIndex(pen.ri+1)+'-Rank</b> to restore the System.</span>';}
 }
 window.hsPenalty=getPen;
 
