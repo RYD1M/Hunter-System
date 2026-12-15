@@ -49,7 +49,7 @@ window.hsScene=function(g,W,H,now,o){
   if(tab==='today'&&b0>=1){cur=[];return 0;}
   const t=o.still?0:now/1000*(o.calm?.35:1);mx+=(tx-mx)*.06;my+=(ty-my)*.06;
   const yaw=o.still?0:mx*.16,pit=o.still?0:my*.1,cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pit),sp=Math.sin(pit),f=Math.max(W*.42,H*.5),zc=1.15;
-  const A=COL[old],B=COL[tab],mixc=A.map((v,i)=>v+(B[i]-v)*b),rgb=mixc.map((v,i)=>Math.round(v+(o.gold[i]-v)*o.win)).join(','),fly=Math.sin(Math.PI*b0);
+  const A=COL[old],B=COL[tab],mixc=A.map((v,i)=>v+(B[i]-v)*b),tc=window.hsTint?hsTint(mixc):mixc,rgb=tc.map((v,i)=>Math.round(v+(o.gold[i]-v)*o.win)).join(','),fly=Math.sin(Math.PI*b0);
   const nx=new Array(N),half=Math.min(W/2+1,425);
   for(let i=0;i<N;i++){
     const p=S[tab](i,t);let x=p[0]*cy+p[2]*sy*.35,z=p[2]-p[0]*sy*.6,y=p[1]*cp+(z-1.5)*sp*.35;

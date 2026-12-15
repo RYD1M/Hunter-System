@@ -1,7 +1,7 @@
 // Hunter System service worker: works offline, updates in the background.
 // When app files change, bump VERSION here and the ?v= numbers in index.html.
-const VERSION='hunter-v17.0.0';
-const SHELL=['./','index.html','css/app.css','js/prayer.js','js/reminders.js','js/insights.js','js/setup.js','js/sound.js','js/today.js','js/app.js','js/scene.js','js/fx.js','js/icons.js','js/intro.js','js/pwa.js',
+const VERSION='hunter-v18.0.0';
+const SHELL=['./','index.html','css/app.css','js/prayer.js','js/reminders.js','js/insights.js','js/setup.js','js/builder.js','js/sound.js','js/today.js','js/panels.js','js/theme.js','js/app.js','js/scene.js','js/fx.js','js/icons.js','js/intro.js','js/pwa.js',
   ...'tab open add focus shut warn done start clear undo del skip fail'.split(' ').map(n=>'sounds/'+n+'.wav'), // sounds too, or the app opens offline but stays silent
   ...'boot wipe pray step level rank win close bad lost'.split(' ').map(n=>'sounds/'+n+'.mp3'),
   'manifest.webmanifest','icons/icon-192.png','icons/icon-512.png','icons/icon-maskable-512.png','icons/favicon-64.png'];

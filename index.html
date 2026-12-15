@@ -21,10 +21,14 @@
 <link rel="icon" type="image/png" href="icons/favicon-64.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Inter:wght@400;500;600&family=Chakra+Petch:wght@400;500;600;700&family=Share+Tech+Mono&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=17.0.0">
+<link rel="stylesheet" href="css/app.css?v=18.0.0">
 </head>
-<body>
+<body data-tab="today">
 <div class="app">
+
+<!-- SIDE PANELS on wide screens (js/panels.js): stats on the left, focus and this week on the right -->
+<aside class="side l" aria-label="Hunter stats"><section class="pn" id="side-st"></section></aside>
+<aside class="side r" aria-label="Focus and this week"><section class="pn" id="side-ft"></section><section class="pn" id="side-wk"></section></aside>
 
 <!-- TOP BAR: rank, today's progress, next deadline. Tap for details. -->
 <div class="hud">
@@ -73,6 +77,7 @@
       <button data-sheet="bad"><b>!</b><span id="dk-bad">Habits</span></button>
       <button id="dk-all" onclick="setView(hsView()==='all'?'todo':'all')"><b>≡</b><span>Subjects</span></button>
       <button data-sheet="log"><b>✓</b><span>Close day</span></button>
+      <button data-sheet="focus" class="dk-focus"><b>◷</b><span id="dk-focus">Focus</span></button>
     </div>
   <div class="kbd-hint">Shortcuts: <b>1–6</b> tabs · <b>D</b> done · <b>S</b> skip · <b>N</b> write log · <b>Ctrl+Z</b> undo</div>
   </div>
@@ -189,7 +194,7 @@
   </div>
 
   <div class="card" data-set="setup" id="setup-card">
-    <div class="stit">Starter setup</div>
+    <div class="stit">Quick setup</div>
     <div id="setup-body"></div>
     <div id="install-slot"></div>
   </div>
@@ -265,30 +270,28 @@
     <div class="st"><div class="sv" id="s2" style="color:var(--amber)">0</div><div class="sl">Streak 🔥</div></div>
     <div class="st"><div class="sv" id="s3" style="color:var(--purple)">0</div><div class="sl">XP today</div></div>
   </div>
+  <div class="lbl me-lbl">Hunter stats</div>
+  <section class="pn pn-in" id="me-stats"></section>
+</div></div>
+<div class="sh" id="sh-focus"><div class="sh-b" role="dialog" aria-modal="true" aria-label="Focus"><div class="sh-h"><b>Focus</b><button class="sh-x" aria-label="Close">&times;</button></div>
+  <section class="pn pn-in" id="fs-ft"></section>
+  <section class="pn pn-in" id="fs-wk"></section>
 </div></div>
 <div class="sh" id="sh-dates"><div class="sh-b" role="dialog" aria-modal="true" aria-label="Deadlines"><div class="sh-h"><b>Deadlines</b><button class="sh-x" aria-label="Close">&times;</button></div>
-<div class="cdc" id="cdc">
-  <div>
-    <div style="font-size:9px;letter-spacing:.13em;text-transform:uppercase;color:rgba(245,158,11,.6);margin-bottom:5px" id="cdl">Deadline</div>
-    <div style="font-size:16px;font-weight:500;color:var(--text);margin-bottom:3px" id="cdd">—</div>
-    <div style="font-size:12px;color:var(--text3)" id="cds">—</div>
-  </div>
-  <div style="text-align:center">
-    <div class="cdn" id="cdn">—</div>
-    <div style="font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:rgba(245,158,11,.6);margin-top:2px">days left</div>
-  </div>
-</div>
-<div id="cd-more" style="margin-bottom:1.25rem"></div>
+<section class="dl-hero" id="cdc" aria-live="polite"></section>
+<div class="dl-tl" id="cd-more"></div>
+<button class="btn ba dl-edit" onclick="hsSheet(null);document.querySelectorAll('.tab')[4].click();openSetting(document.querySelector('[data-set=deadlines]'))">Add or change deadlines</button>
 </div></div>
 <div class="sh" id="sh-add"><div class="sh-b" role="dialog" aria-modal="true" aria-label="Add a task"><div class="sh-h"><b>Add a task</b><button class="sh-x" aria-label="Close">&times;</button></div>
   <div id="ad-form">
     <input class="inf" id="ad-i" data-first type="text" maxlength="160" placeholder="What do you need to do?" aria-label="New task">
     <div class="tr-row" id="ad-t"><button class="tb" data-k="today" data-c="st">Today only</button><button class="tb" data-k="base" data-c="sb">Every day</button><button class="tb" data-k="tmr" data-c="sm">Tomorrow</button></div>
-    <label class="il" for="ad-s">Subject</label>
+    <label class="il" for="ad-s" id="ad-sl">Subject</label>
     <select class="slf" id="ad-s"></select>
+    <input class="inf" id="ad-new" type="text" maxlength="40" placeholder="New subject, like Study or Fitness" aria-label="New subject name" style="display:none">
     <button class="btn bp" onclick="quickAdd()">+ Add task</button>
   </div>
-  <div id="ad-none" class="info-txt">Create a subject first in Settings, Subjects. Tasks live inside subjects.</div>
+  <div id="ad-none" class="info-txt">Tasks are grouped in subjects, like Study or Fitness: name your first one above. Or let the Quest builder set up everything in two minutes.<button class="btn ba qb-go" onclick="openQuestBuilder()">Open the Quest builder</button></div>
   <div id="tq-wrap" style="display:none">
     <div class="tq">
       <div class="lbl" style="color:rgba(245,158,11,.7)">Queued for tomorrow</div>
@@ -321,22 +324,25 @@
 </div></div>
 
 </div>
-<script src="js/prayer.js?v=17.0.0"></script>
-<script src="js/reminders.js?v=17.0.0"></script>
-<script src="js/insights.js?v=17.0.0"></script>
-<script src="js/setup.js?v=17.0.0"></script>
-<script src="js/sound.js?v=17.0.0"></script>
-<script src="js/today.js?v=17.0.0"></script>
-<script src="js/app.js?v=17.0.0"></script>
+<script src="js/prayer.js?v=18.0.0"></script>
+<script src="js/reminders.js?v=18.0.0"></script>
+<script src="js/insights.js?v=18.0.0"></script>
+<script src="js/setup.js?v=18.0.0"></script>
+<script src="js/builder.js?v=18.0.0"></script>
+<script src="js/sound.js?v=18.0.0"></script>
+<script src="js/today.js?v=18.0.0"></script>
+<script src="js/panels.js?v=18.0.0"></script>
+<script src="js/theme.js?v=18.0.0"></script>
+<script src="js/app.js?v=18.0.0"></script>
 
 <canvas id="fx"></canvas>
-<script src="js/scene.js?v=17.0.0"></script>
-<script src="js/fx.js?v=17.0.0"></script>
+<script src="js/scene.js?v=18.0.0"></script>
+<script src="js/fx.js?v=18.0.0"></script>
 
-<script src="js/icons.js?v=17.0.0"></script>
+<script src="js/icons.js?v=18.0.0"></script>
 
-<script src="js/intro.js?v=17.0.0"></script>
-<script src="js/pwa.js?v=17.0.0"></script>
+<script src="js/intro.js?v=18.0.0"></script>
+<script src="js/pwa.js?v=18.0.0"></script>
 
 </body>
 </html>

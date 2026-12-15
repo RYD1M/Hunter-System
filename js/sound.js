@@ -63,7 +63,7 @@ addEventListener('keydown',e=>{ // adding with the Enter key
 },true);
 // Big moments come just after the small sound of the tap that caused them.
 window.hsBannerSound=title=>{
-  const n=/RANK UP/.test(title)?'rank':/LOST|ZERO/.test(title)?'lost':/ALL QUESTS|PERFECT|ROADMAP CLEARED/.test(title)?'win':/LEVEL UP|WELCOME/.test(title)?'level':/SUBJECT/.test(title)?'clear':/^DAY/.test(title)?'close':'';
+  const n=/RANK UP/.test(title)?'rank':/LOST|ZERO/.test(title)?'lost':/ALL QUESTS|PERFECT|ROADMAP CLEARED/.test(title)?'win':/LEVEL UP|WELCOME/.test(title)?'level':/SUBJECT/.test(title)?'clear':/ASSIGNED|FOCUS COMPLETE/.test(title)?'step':/BREAK OVER/.test(title)?'add':/^DAY/.test(title)?'close':'';
   if(n)hsSound(n,0,.14);
 };
 window.hsSoundInfo=()=>({files:NAMES.map(n=>n+(LONG.includes(n)?'.mp3':'.wav')),state:ctx?ctx.state:'waiting for a tap',ready:Object.keys(ready).length,on:isOn(),volume:volume()});

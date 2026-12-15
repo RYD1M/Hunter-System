@@ -61,7 +61,7 @@ function plan(o){
     let f=subjs.find(z=>same(z.name,name));
     if(!f){
       const p=str(s.priority,20).toUpperCase().replace(/[ -]/g,'_');
-      f={id:uid('s'),name,color:color(s.color,subjs.length),priority:PRIOS.includes(p)?p:'HIGH',active:true,warning:str(s.warning||s.note,120)||undefined,tasks:[]};
+      f={id:uid('s'),name,color:color(s.color,subjs.length),priority:PRIOS.includes(p)?p:'HIGH',active:true,warning:str(s.warning||s.note,120)||undefined,stat:/^(STR|VIT|INT|FOC|SPI|DIS)$/.test(s.stat)?s.stat:undefined,tasks:[]};
       subjs.push(f);n.subjects++;
     }
     f.tasks=f.tasks||[];
@@ -106,12 +106,18 @@ window.hsLoadSetup=async function(text){
   add(n.badHabits,'bad habit','bad habits');add(n.deadlines,'deadline','deadlines');add(n.goals,'goal','goals');add(n.dreams,'dream','dreams');
   if(!L.length){sysAlert('Nothing new to add: you already have everything in that setup.');return false;}
   if(!(await sysConfirm('Add this to your app?\n\n'+L.join('\n')+'\n\nYour XP, history and existing tasks stay as they are.')))return false;
-  save();window.updatePrayerTasks&&updatePrayerTasks();refreshSavedToday();
-  renderCD();renderBoard();renderCard();renderSealed();renderBadHabits();window.renderPrayerStrip&&renderPrayerStrip();
-  document.querySelector('.tab').click();scrollTo(0,0);
+  save();shown();
   hsSound('clear');sysAlert('Your setup is ready. Change anything in Settings or Roadmap.');
   return true;
 };
+
+function shown(){ // everything that shows the plan is drawn again, and Today comes to the front
+  window.updatePrayerTasks&&updatePrayerTasks();refreshSavedToday();
+  renderCD();renderBoard();renderCard();renderSealed();renderBadHabits();renderSList();renderDeadlines();renderBadHabitSettings();renderDreams();window.renderPrayerStrip&&renderPrayerStrip();
+  document.querySelector('.tab').click();scrollTo(0,0);
+}
+// Used by the Quest builder: adds what it was given, no question asked, and says what was added.
+window.hsApplySetup=function(o){const{n,save}=plan(o);save();shown();return n;};
 
 window.openSetupGuide=function(){
   document.querySelectorAll('.tab')[4].click();
@@ -127,9 +133,11 @@ window.hsLoadStarter=()=>hsLoadSetup(JSON.stringify(starter()));
 
 (window.HS_HOOKS=window.HS_HOOKS||[]).push(()=>{
   const el=document.getElementById('setup-body');if(!el)return;
-  el.innerHTML='<div class="info-txt">Load a ready-made starter setup and change it to fit you, or write your own in a file: subjects, daily tasks, roadmaps, bad habits, deadlines and goals.</div>'
-    +'<div class="btn-row"><button class="btn bp" id="setup-starter">Use the starter setup</button><button class="btn ba" id="setup-dl">Download as .json</button><label class="file-label">Upload my setup<input type="file" accept=".json,application/json" id="setup-file"></label></div>'
-    +'<div class="info-txt" style="margin-bottom:0">To make your own: download the file, edit it in any text editor, then upload it. You see what will be added before anything changes, and your XP and history are kept.</div>';
+  el.innerHTML='<div class="info-txt">Build your own daily quests in four short steps, or start from a ready-made plan. Both only add: your XP, history and current tasks stay.</div>'
+    +'<div class="btn-row"><button class="btn bp" id="setup-build">Open the Quest builder</button><button class="btn ba" id="setup-starter">Use a ready-made plan</button></div>'
+    +'<div class="stit" style="margin-top:1.4rem">Setup files</div><div class="info-txt">For sharing a plan, or writing a big one in a text editor: download the example, change it, then upload it. You see what will be added before anything changes.</div>'
+    +'<div class="btn-row" style="margin-bottom:0"><button class="btn ba" id="setup-dl">Download the example</button><label class="file-label">Upload a setup file<input type="file" accept=".json,application/json" id="setup-file"></label></div>';
+  document.getElementById('setup-build').onclick=()=>openQuestBuilder();
   document.getElementById('setup-starter').onclick=hsLoadStarter;
   document.getElementById('setup-dl').onclick=downloadTemplate;
   document.getElementById('setup-file').onchange=async e=>{const f=e.target.files[0];if(!f)return;

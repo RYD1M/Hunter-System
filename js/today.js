@@ -19,7 +19,7 @@ window.hsSheet=function(name){
   if(!el){if(was&&opener&&opener.isConnected)opener.focus({preventScroll:true});opener=null;return;}
   if(el.classList.contains('on'))return;
   if(!was)opener=document.activeElement;
-  if(name==='dates'){deadlinesMoreOpen=true;renderCD();}
+  if(name==='dates')renderCD(); // fresh numbers and the timeline animate in
   if(name==='add')fillAdd();
   el.classList.add('on');hsOpened();hsSound('open');
   const f=el.querySelector('[data-first]')||el.querySelector('.sh-x');if(f)f.focus({preventScroll:true});
@@ -45,6 +45,7 @@ document.addEventListener('keydown',e=>{
 try{if(history.state&&history.state.hs)history.replaceState(null,'');}catch{} // left over from before a reload
 window.hsOpened=()=>{try{if(!(history.state&&history.state.hs))history.pushState({hs:1},'');}catch{}};
 addEventListener('popstate',()=>{
+  if(window.hsBuilderOpen&&hsBuilderOpen())return; // the Quest builder steps back by itself
   if(document.querySelector('.sh.on')){hsSheet(null);return;}
   const on=n=>$('panel-'+n).classList.contains('active');
   if(on('settings')&&$('panel-settings').classList.contains('in')){openSetting(null);return;}
@@ -69,7 +70,7 @@ window.renderHudDate=function(){
   b.style.display=d?'':'none';if(!d)return;
   const n=Math.max(0,Math.round((new Date(d.date+'T12:00:00')-new Date(TODAY+'T12:00:00'))/864e5));
   $('hud-dn').textContent=n||'!';$('hud-dt').textContent=n?(n===1?'day':'days'):'today';$('hud-dl').textContent=d.label;
-  b.classList.toggle('soon',n<=3);
+  b.classList.toggle('soon',n<=7);
   b.setAttribute('aria-label','Next deadline: '+d.label+', '+(n?n+' days left':'today')+'. Show all deadlines');
 };
 
@@ -79,7 +80,7 @@ window.renderPrayers=function(){
   el.innerHTML='';$('prayer-strip').style.display=P?'none':'';
   // only prayer or quiet time so far: keep offering a way to fill the board
   const subs=getSubjs(),only=!!P&&subs.length===1&&(subs[0].tasks||[]).length===P.items.length;
-  $('start-nudge').innerHTML=only?'<div class="bnudge"><span>Next, add your daily quests.</span><button class="btn bp" onclick="hsLoadStarter()">Use the starter setup</button><button class="btn ba" onclick="openSetupGuide()">Make my own</button></div>':'';
+  $('start-nudge').innerHTML=only?'<div class="bnudge"><span>Next, add your daily quests.</span><button class="btn bp" onclick="openQuestBuilder()">Build my quests</button><button class="btn ba" onclick="hsLoadStarter()">Use a ready-made plan</button></div>':'';
   if(!P){if(getPrayerCfg().kind!=='islam')$('prayer-strip').innerHTML='';return;}
   el.classList.toggle('six',P.items.length>5);
   const d=getDD(),now=new Date(),next=P.items.find(p=>p.at&&p.at>now);
@@ -201,12 +202,19 @@ function fillAdd(){
   const P=hsPrayers(),subs=getSubjs().filter(s=>s.active),sel=$('ad-s');sel.innerHTML='';
   if(!subs.some(s=>s.id===addSid))addSid=(subs.find(s=>!P||s.id!==P.sid)||subs[0]||{}).id||null;
   subs.forEach(s=>{const o=mk('option');o.value=s.id;o.textContent=s.name;o.selected=s.id===addSid;sel.appendChild(o);});
-  $('ad-form').style.display=subs.length?'':'none';$('ad-none').style.display=subs.length?'none':'';
+  const nw=mk('option');nw.value='__new';nw.textContent='+ New subject';sel.appendChild(nw);if(!subs.length)nw.selected=true;
+  sel.style.display=subs.length?'':'none';$('ad-sl').style.display=subs.length?'':'none';$('ad-new').style.display=subs.length?'none':'';$('ad-none').style.display=subs.length?'none':'';
   document.querySelectorAll('#ad-t .tb').forEach(b=>{const on=b.dataset.k===addType;b.className='tb'+(on?' '+b.dataset.c:'');b.setAttribute('aria-pressed',on);});
 }
 window.quickAdd=function(){
   const i=$('ad-i'),v=i.value.trim();if(!v){i.focus();return;}
   addSid=$('ad-s').value;if(!addSid)return;
+  if(addSid==='__new'){ // a new subject, named right here
+    const nm=$('ad-new').value.trim().slice(0,40);if(!nm){sysAlert('Give the new subject a name, like Study or Fitness.');$('ad-new').focus();return;}
+    const subs=getSubjs(),have=subs.find(s=>s.name.trim().toLowerCase()===nm.toLowerCase());
+    if(have){have.active=true;addSid=have.id;}else{addSid='s'+Date.now().toString(36);subs.push({id:addSid,name:nm,color:COLORS[subs.length%COLORS.length],priority:'HIGH',active:true,tasks:[]});}
+    setSubjs(subs);renderSList();$('ad-new').value='';fillAdd(); // the new subject is now picked in the list, for the next task too
+  }
   i.value='';i.focus();addTask(addSid,v,addType);
   if(addType!=='tmr')sysAlert('Added to '+(getSubjs().find(s=>s.id===addSid)||{}).name+'.');
 };
@@ -215,7 +223,7 @@ window.quickAdd=function(){
 const plural=(n,w)=>n+' '+w+(n===1?'':'s');
 const MENU=[
   ['Your data',[['data','Backup and restore',()=>{const d=_g('hs:lastExport',null);return d?'Last backup '+d:'No backup yet';}],['clear','Clear subjects',()=>'Start a new plan, keep your XP']]],
-  ['Your plan',[['subjects','Subjects and tasks',()=>plural(getSubjs().length,'subject')],['deadlines','Deadlines',()=>plural(getDeadlines().filter(d=>d.date>=TODAY).length,'deadline')+' ahead'],['habits','Bad habits',()=>plural(getBadHabits().length,'habit')],['setup','Starter setup',()=>'Load or download a plan']]],
+  ['Your plan',[['subjects','Subjects and tasks',()=>plural(getSubjs().length,'subject')],['deadlines','Deadlines',()=>plural(getDeadlines().filter(d=>d.date>=TODAY).length,'deadline')+' ahead'],['habits','Bad habits',()=>plural(getBadHabits().length,'habit')],['setup','Quick setup',()=>'Quest builder or a ready-made plan']]],
   ['The app',[['profile','Profile and effects',()=>getCfg().hunterName||'Hunter'],['sound','Sounds',()=>hsSoundLabel()],['prayer','Prayer and quiet time',()=>hsMomentsLabel()],['remind','Reminders',()=>'']]]
 ];
 function renderSetMenu(){
@@ -251,7 +259,8 @@ window.askFirst=function(){
   if(!(hsNeedsName()||hsNeedsFaith())||document.querySelector('.ask'))return;
   let named='';
   const o=mk('div','sys-modal ask'),q=s=>o.querySelector(s);
-  const close=()=>{document.removeEventListener('keydown',key,true);o.remove();if(named&&window.hsBanner)hsBanner('WELCOME, HUNTER',named);};
+  const close=()=>{document.removeEventListener('keydown',key,true);o.remove();if(named&&window.hsBanner)hsBanner('WELCOME, HUNTER',named);
+    if(window.hsBoardEmpty&&hsBoardEmpty())setTimeout(()=>{if(!document.querySelector('.sys-modal'))openQuestBuilder();},named?1500:250);};
   const frame=(title,body)=>{o.innerHTML='<section class="qw" role="dialog" aria-modal="true" aria-labelledby="ask-t"><header class="qw-h"><span class="qw-i">!</span><h2 id="ask-t">'+title+'</h2></header>'+body+'</section>';};
   let skip=close;
   const faith=()=>{

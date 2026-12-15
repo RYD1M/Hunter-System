@@ -14,7 +14,7 @@ window.hsWave=(x,y,kind)=>{if(mode()==='full'&&!still()&&(waves.length<6||kind==
 if(!document.hidden){g.clearRect(0,0,W,H);
 const on=mode()!=='off',day=on?window.hsDay||0:0;
 E=E<0?day:E+(day-E)*ease;G+=((day>=1?1:0)-G)*ease;
-const col=mix(mix(VIO,BLU,Math.min(1,E*1.4)),GLD,G),rgb=col.join(','),sp=still()?0:1+E*1.6;
+const T=window.hsTint||(c=>c),col=mix(T(mix(VIO,BLU,Math.min(1,E*1.4))),GLD,G),rgb=col.join(','),sp=still()?0:1+E*1.6;
 if(E>.01){const q=g.createLinearGradient(0,H,0,H*(.75-E*.6));q.addColorStop(0,'rgba('+rgb+','+(.06+E*.2)+')');q.addColorStop(1,'rgba('+rgb+',0)');g.fillStyle=q;g.fillRect(0,0,W,H);}
 for(let i=waves.length;i--;){const w=waves[i];w.r+=w.max*ms/(w.c===GLD?1500:850);const k=1-w.r/w.max;if(k<=0){waves.splice(i,1);continue;}
 g.strokeStyle='rgba('+w.c.join(',')+','+k*.75+')';g.lineWidth=1+k*3;g.beginPath();g.arc(w.x,w.y,w.r,0,7);g.stroke();
@@ -25,7 +25,7 @@ g.lineWidth=1;
 for(const a of P){a.px=(a.px||0)*.95;a.py=(a.py||0)*.95;a.lit=(a.lit||0)*.97;a.x+=a.vx*sp+a.px;a.y+=a.vy*sp+a.py;
 if(a.x<0||a.x>W){a.vx=a.x<0?Math.abs(a.vx):-Math.abs(a.vx);a.px=0;a.x=Math.max(0,Math.min(W,a.x));}if(a.y<0||a.y>H){a.vy=a.y<0?Math.abs(a.vy):-Math.abs(a.vy);a.py=0;a.y=Math.max(0,Math.min(H,a.y));}
 g.fillStyle='rgba('+rgb+','+Math.min(1,.7+E*.3)*dim+')';g.beginPath();g.arc(a.x,a.y,a.r*(1+E*.5+a.lit*1.6),0,7);g.fill();
-for(const b of P){const d=Math.hypot(a.x-b.x,a.y-b.y);if(d<120){g.strokeStyle='rgba('+(E<.01?'99,102,241':rgb)+','+((.16+E*.16+a.lit*.3)*(1-d/120)*dim*dim)+')';g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke();}}}}
+for(const b of P){const d=Math.hypot(a.x-b.x,a.y-b.y);if(d<120){g.strokeStyle='rgba('+(E<.01?T([99,102,241]).join(','):rgb)+','+((.16+E*.16+a.lit*.3)*(1-d/120)*dim*dim)+')';g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke();}}}}
 requestAnimationFrame(f);})();
 // A soft light follows the mouse inside the glass panels (cards have their own, just below).
 {const spot=document.createElement('div');spot.id='spot';spot.setAttribute('aria-hidden','true');document.body.appendChild(spot);

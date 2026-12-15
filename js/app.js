@@ -105,7 +105,8 @@ function stats(){
   // what actually gets saved and permanently counted toward your total, so excessive bad
   // habits really do eat into accumulated XP, not just cancel out today's own number.
   const rawTodXP=done*xp-badCount*bhxp;
-  const rmAllXP=rmXPOn(),todXP=Math.max(0,rawTodXP+rmXPOn(TODAY)); // what's DISPLAYED for "today" — this alone never shows negative
+  const fXP=window.hsFocusXP||(()=>0); // finished focus sessions (js/panels.js), kept apart like roadmap XP
+  const rmAllXP=rmXPOn()+fXP(),todXP=Math.max(0,rawTodXP+rmXPOn(TODAY)+fXP(TODAY)); // what's DISPLAYED for "today" — this alone never shows negative
   const pastXP=getHist().filter(h=>h.date!==TODAY).reduce((a,h)=>a+(h.xp||0),0);
   const totXP=Math.max(0,pastXP+rawTodXP+rmAllXP); // grand total floors at 0 overall, but a bad-enough day can pull it down
   const ri=rankIndexForXP(totXP);
@@ -233,7 +234,7 @@ function renderBackupNudge(){
 const IMPORT_SHAPE={
   'hs:subjs':'array','hs:hist':'array','hs:deadlines':'array','hs:badhabits':'array',
   'hs:dreams':'array','hs:goals':'array','hs:quotes':'array','hs:tmr':'array',
-  'hs:cfg':'object','hs:roadmap':'object','hs:rmxp':'object','hs:streak':'number'
+  'hs:cfg':'object','hs:roadmap':'object','hs:rmxp':'object','hs:focus':'object','hs:streak':'number'
 };
 function importShapeOk(key,value){
   const expected=IMPORT_SHAPE[key];
@@ -444,6 +445,7 @@ const REPAIR=(()=>{
       topics:uniq(list(p=>({...p,name:txt(p.name)||'Step',goal:txt(p.goal),src:txt(p.src),status:['todo','learning','passed'].includes(p.status)?p.status:'todo'}))(t.topics),'x').map((p,i)=>({...p,n:i+1}))};
       if(o.due!==undefined&&!(isObj(o.due)&&realDay(o.due.date)))delete o.due;return o;})(v.tracks),'x')}:null,
     'hs:rmxp':v=>isObj(v)?Object.fromEntries(Object.entries(v).filter(([,e])=>isObj(e)&&realDay(e.d)&&num(e.xp)>=0)):null,
+    'hs:focus':v=>isObj(v)?Object.fromEntries(Object.entries(v).filter(([d,e])=>realDay(d)&&isObj(e)&&num(e.xp)>=0&&num(e.min)>=0).map(([d,e])=>[d,{min:num(e.min),n:num(e.n),xp:num(e.xp)}])):null,
     'hs:remind':v=>isObj(v)?v:null,'hs:prayer':v=>isObj(v)?v:null,'hs:streakPrev':v=>isObj(v)?v:null,
     'hs:streak':v=>Math.max(0,Math.floor(num(v))),
     'hs:d:':v=>isObj(v)?{...v,checks:isObj(v.checks)?v.checks:{},extras:list(e=>txt(e.text)&&txt(e.subjectId)?{...e,text:txt(e.text),subjectId:txt(e.subjectId)}:null)(v.extras),...(v.snap!==undefined?{snap:list(z=>z)(v.snap)}:{})}:null,
@@ -506,8 +508,14 @@ function init(){
 // (stats() now lives up top, next to the infinite rank/level system it depends on)
 
 // ── RENDER COUNTDOWN ─────────────────────────────────────
-let deadlinesMoreOpen=false;
-function toggleMoreDeadlines(){deadlinesMoreOpen=!deadlinesMoreOpen;renderCD();}
+const dlDays=date=>Math.max(0,Math.ceil((new Date(date+'T00:00:00')-new Date())/86400000));
+const dlUrg=n=>n<=0?'u-now':n<=3?'u-crit':n<=7?'u-soon':n<=31?'u-near':'u-far';
+// the live countdown in the open Deadlines sheet: days, hours, minutes, seconds
+function dlTick(){const el=document.getElementById('cd-live');if(!el)return;const up=getDeadlines().filter(d=>d.date>=TODAY).sort((a,b)=>a.date.localeCompare(b.date))[0];if(!up){el.textContent='';return;}
+  const end=new Date(up.date+'T00:00:00');end.setDate(end.getDate()+1); // a deadline lasts to the end of its day
+  const ms=end-new Date(),s=Math.max(0,Math.floor(ms/1000)),p=n=>String(n).padStart(2,'0'),hms=p(Math.floor(s/3600)%24)+':'+p(Math.floor(s/60)%60)+':'+p(s%60);
+  el.textContent=up.date===TODAY?hms+' left today':Math.floor(s/86400)+'d  '+hms+' left';}
+setInterval(()=>{if(document.querySelector('#sh-dates.on'))dlTick();},1000);
 
 function renderCD(){
   renderHudDate();
@@ -523,27 +531,24 @@ function renderCD(){
   }
   if(cdc)cdc.style.display='flex';
 
-  const near=upcoming[0];
-  const d=new Date(near.date+'T12:00:00');
-  const days=Math.max(0,Math.ceil((new Date(near.date+'T00:00:00')-new Date())/86400000));
-  document.getElementById('cdl').textContent=(near.icon?near.icon+' ':'')+(near.label||'Deadline');
-  document.getElementById('cdd').textContent=d.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});
-  document.getElementById('cds').textContent=near.subtext||'';
-  document.getElementById('cdn').textContent=days;
+  // v18: the next deadline as a live red countdown; how red depends on how close it is
+  const near=upcoming[0],days=dlDays(near.date),u=dlUrg(days),C=2*Math.PI*54,fill=Math.max(.04,1-Math.min(days,30)/30);
+  if(cdc){cdc.className='dl-hero '+u;
+    cdc.innerHTML='<div class="dl-ring"><svg viewBox="0 0 128 128" aria-hidden="true"><circle class="dl-rb" cx="64" cy="64" r="54"/><circle class="dl-rf" cx="64" cy="64" r="54" style="stroke-dasharray:'+C.toFixed(1)+';stroke-dashoffset:'+(C*(1-fill)).toFixed(1)+'"/></svg>'
+      +'<div><b class="cdn" id="cdn">'+days+'</b><i>'+(days?(days===1?'day':'days'):'today')+'</i></div></div>'
+      +'<div class="dl-main"><span class="dl-tag">'+(days<=3?'Critical':days<=7?'This week':'Next deadline')+'</span><b class="dl-name">'+x((near.icon&&near.icon!=='⏳'?near.icon+' ':'')+(near.label||'Deadline'))+'</b>'
+      +'<span class="dl-date">'+new Date(near.date+'T12:00:00').toLocaleDateString(undefined,{weekday:'long',day:'numeric',month:'long',year:'numeric'})+'</span>'
+      +(near.subtext?'<span class="dl-note">'+x(near.subtext)+'</span>':'')+'<span class="dl-live" id="cd-live"></span></div>';
+    dlTick();}
 
+  // every other upcoming deadline on a timeline, grouped by how soon; nothing folded away
   const rest=upcoming.slice(1);
   if(!moreEl)return;
   if(!rest.length){moreEl.innerHTML='';return;}
-  const open=deadlinesMoreOpen;
-  let html=`<button class="sd-link" onclick="toggleMoreDeadlines()">${open?'▲ Hide':'▼ Show'} ${rest.length} more upcoming</button>`;
-  if(open){
-    html+=rest.map(dl=>{
-      const dys=Math.max(0,Math.ceil((new Date(dl.date+'T00:00:00')-new Date())/86400000));
-      const dlab=new Date(dl.date+'T12:00:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
-      return`<div class="hr"><span style="font-size:13px;color:var(--text2)">${x(dl.icon||'⏳')} ${x(dl.label)}${dl.color?` <span style="display:inline-block;width:6px;height:6px;border-radius:50%;background:${dl.color};margin-left:4px"></span>`:''}</span><span style="color:var(--text3);font-size:11px;font-family:var(--mono)">${dlab} · ${dys}d</span></div>`;
-    }).join('');
-  }
-  moreEl.innerHTML=html;
+  const groups=[['This week',d=>d<=7],['This month',d=>d<=31],['Later',()=>true]],seen=new Set();
+  moreEl.innerHTML=groups.map(([h,f])=>{const g=rest.filter(dl=>!seen.has(dl)&&f(dlDays(dl.date)));g.forEach(dl=>seen.add(dl));if(!g.length)return'';
+    return '<h4 class="dl-gh">'+h+'<span>'+g.length+'</span></h4>'+g.map((dl,i)=>{const n=dlDays(dl.date);
+      return '<div class="dl-row '+dlUrg(n)+'" style="--i:'+Math.min(i,12)+'"><i class="dl-dot"></i><div class="dl-rt"><b>'+x((dl.icon&&dl.icon!=='⏳'?dl.icon+' ':'')+dl.label)+'</b><span>'+new Date(dl.date+'T12:00:00').toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short',year:'numeric'})+(dl.subtext?' · '+x(dl.subtext):'')+'</span></div><span class="dl-d">'+(n?n+'<small>'+(n===1?'day':'days')+'</small>':'Today')+'</span></div>';}).join('');}).join('');
 }
 
 // ── RENDER CARD ───────────────────────────────────────────
@@ -632,7 +637,7 @@ function renderBoard(){
   if(!active.length){
     board.innerHTML=subjs.length
       ?'<div style="color:var(--text3);font-size:13px;padding:1rem 0 .5rem">No active subjects. Go to <strong style="color:var(--text2)">Settings → Subjects</strong> to add or activate some.</div>'
-      :'<div class="card"><div class="stit">Welcome, Hunter</div><div class="info-txt">Your board is empty. Start with a ready-made setup and change it as you go, or build your own from scratch.</div><div class="btn-row"><button class="btn bp" onclick="hsLoadStarter()">Use the starter setup</button><button class="btn ba" onclick="openSetupGuide()">Make my own</button></div><button class="lk" style="padding-left:0;margin-top:8px" onclick="openMoments()">Add daily prayer or quiet time (optional)</button></div>';
+      :'<div class="card qb-start"><div class="stit">No quests yet</div><div class="info-txt">Tell the System what you want to level up. It takes about two minutes, and you can change everything later.</div><div class="btn-row"><button class="btn bp" onclick="openQuestBuilder()">Build my quests</button><button class="btn ba" onclick="hsLoadStarter()">Use a ready-made plan</button></div><div class="qb-links"><button class="lk" onclick="openMoments()">Add prayer or quiet time</button><button class="lk" onclick="openSetupGuide()">I have a setup file</button></div></div>';
     renderNextUp(null,false);renderPrayers();renderFocus(active,new Map(),null);renderEditSheet();return;
   }
   const info=new Map(active.map(s=>[s.id,subjInfo(s,d)]));
@@ -896,13 +901,13 @@ function react(was,sid){
 }
 
 function toggleTask(sid,idx,type,rowEl){
-  const before=snapToday(),was=stats();
+  const was=stats();
   const d=getDD();const k=sid+':'+type+':'+idx;
   const nowDone=!d.checks[k];d.checks[k]=nowDone;setDD(d);refreshSavedToday();
   renderCard();refreshStatsIfActive(); // instant numeric feedback, regardless of the row's own animation
   if(nowDone&&rowEl){rowEl.classList.add('vanishing');setTimeout(()=>{renderBoard();},440);}
   else{renderBoard();}
-  if(nowDone)offerUndo('Quest complete',before);
+  // no Undo pop-up after a finished task: tapping it again un-ticks it (Undo stays for deleting and editing)
   react(was,nowDone?sid:null);
 }
 
@@ -1032,12 +1037,12 @@ function delNoteEntry(i,date){
 function getAllNotesData(){
   const dates=new Set();
   try{Object.keys(localStorage).forEach(k=>{if(k.startsWith('hs:nlog:'))dates.add(k.slice(8));});}catch{}
-  const hist=getHist();
+  const hist=getHist(),byDate=new Map(hist.map(h=>[h.date,h]));
   hist.forEach(h=>{if(h.notes||((h.notesLog||[]).length))dates.add(h.date);});
   const rows=Array.from(dates).map(date=>{
     let entries=getNoteLog(date);
     if(!entries.length){
-      const h=hist.find(hh=>hh.date===date);
+      const h=byDate.get(date);
       if(h&&h.notesLog&&h.notesLog.length)entries=h.notesLog;
       else if(h&&h.notes)entries=[{t:'',text:h.notes}];
     }
@@ -1151,6 +1156,8 @@ function renderSList(){
           <option value="KEEP_ALIVE"${s.priority==='KEEP_ALIVE'?' selected':''}>Keep alive</option>
           <option value="NORMAL"${s.priority==='NORMAL'?' selected':''}>Normal</option>
         </select>
+        <label class="il">Grows the stat</label>
+        <select class="slf" id="ei-st">${(window.HS_STATS||[]).map(([c,n])=>`<option value="${c}"${hsStatFor(s)===c?' selected':''}>${n}</option>`).join('')}</select>
         <label class="il">Warning message (optional)</label>
         <input type="text" class="inf" id="ei-w" value="${x(s.warning||'')}" placeholder="Shown on the card" maxlength="120">
         <div style="display:flex;gap:8px"><button class="btn bp" onclick="saveEdit('${s.id}')">Save</button><button class="ib" onclick="cancelEdit()">Cancel</button><span style="flex:1"></span><button class="ib" title="Move up" aria-label="Move up" onclick="moveSubj('${s.id}',-1)">↑</button><button class="ib" title="Move down" aria-label="Move down" onclick="moveSubj('${s.id}',1)">↓</button></div>`;
@@ -1174,6 +1181,7 @@ function saveEdit(id){
   const n=document.getElementById('ei-n')?.value.trim();if(n)f.name=n;
   f.color=editClr||f.color;f.priority=document.getElementById('ei-p')?.value||f.priority;
   const w=document.getElementById('ei-w')?.value.trim();f.warning=w||undefined;
+  const st=document.getElementById('ei-st')?.value;if(st)f.stat=st;
   setSubjs(s);editId=null;editClr=null;
   renderSList();renderBoard();renderCard();renderSealed();
 }
@@ -1203,7 +1211,11 @@ function historyRowHtml(h){
   const recoveredTag=h.autoRecovered?' <span style="color:var(--amber);font-size:9px;letter-spacing:.06em" title="This day rolled over before you clicked Save & close day — recovered automatically from your raw activity.">· AUTO-RECOVERED</span>':'';
   return`<div class="hr"><span style="color:var(--text2);font-family:var(--mono);font-size:11px;min-width:90px">${lab}${liveTag}${recoveredTag}</span><div class="hbw"${trackStyle}><div class="hbr" style="width:${pct}%"></div></div><span style="color:var(--text3);font-size:11px;font-family:var(--mono);min-width:82px;text-align:right">${h.done}/${h.total} · ${h.xp}XP</span></div>`;
 }
-function togglePrevHistory(){historyPrevOpen=!historyPrevOpen;renderHistory();}
+// Long histories are shown 60 days at a time, so years of use still open at once.
+let histPage=60,notesPage=60;
+function togglePrevHistory(){historyPrevOpen=!historyPrevOpen;histPage=60;renderHistory();}
+function moreHistory(){histPage+=60;renderHistory();}
+function moreNotes(){notesPage+=60;renderHistory();}
 
 function renderHistory(){
   const el=document.getElementById('hl');
@@ -1214,10 +1226,11 @@ function renderHistory(){
   let html=historyRowHtml(todayRow);
   if(prevDays.length){
     html+=`<button class="sd-link" onclick="togglePrevHistory()">${historyPrevOpen?'▲ Hide':'▼ Show'} ${prevDays.length} previous day${prevDays.length===1?'':'s'}</button>`;
-    if(historyPrevOpen)html+=prevDays.map(historyRowHtml).join('');
+    if(historyPrevOpen){html+=prevDays.slice(0,histPage).map(historyRowHtml).join('');const left=prevDays.length-histPage;
+      if(left>0)html+=`<button class="sd-link" onclick="moreHistory()">▼ Show ${Math.min(60,left)} more (${left} older day${left===1?'':'s'})</button>`;}
   }
   el.innerHTML=html;
-  const rows=getAllNotesData();
+  const allRows=getAllNotesData(),rows=allRows.slice(0,notesPage),older=allRows.length-rows.length;
 
   const sum=document.getElementById('hn-summary');
   if(!rows.length){sum.innerHTML='<div style="color:var(--text3);font-size:13px;padding:.75rem 0">No notes yet.</div>';}
@@ -1247,7 +1260,7 @@ function renderHistory(){
         </div>
         ${isOpen?`<div style="margin-top:8px">${body}</div>`:''}
       </div>`;
-    }).join('');
+    }).join('')+(older>0?`<button class="sd-link" onclick="moreNotes()">▼ Show older notes (${older} more day${older===1?'':'s'})</button>`:'');
   }
 }
 
@@ -1345,6 +1358,7 @@ const isDay=v=>/^\d{4}-\d{2}-\d{2}$/.test(v||'');
 // Saved days with their roadmap XP added, including days on which only a roadmap step was finished.
 function histXP(){
   const by={};Object.values(getRmXP()).forEach(e=>{if(e&&isDay(e.d)&&Number(e.xp)>0)by[e.d]=(by[e.d]||0)+Number(e.xp);});
+  const F=window.hsFocusByDay?hsFocusByDay():{};Object.keys(F).forEach(d=>{if(isDay(d)&&F[d].xp>0)by[d]=(by[d]||0)+F[d].xp;});
   const out=getHist().map(h=>{const a=by[h.date]||0;delete by[h.date];return a?{...h,xp:(h.xp||0)+a}:h;});
   Object.keys(by).forEach(d=>{if(d!==TODAY)out.push({date:d,done:0,total:0,xp:by[d]});});
   return out;

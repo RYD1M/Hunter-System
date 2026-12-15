@@ -2,7 +2,7 @@
   const app=document.querySelector('.app');if(!app)return;
   const pad=n=>String(n).padStart(2,'0'),clk=()=>{const d=new Date();return pad(d.getHours())+':'+pad(d.getMinutes())+':'+pad(d.getSeconds());};
   const bar=document.createElement('div');bar.className='sysbar';bar.innerHTML='<span><i></i>System online</span><b id="sys-clk">'+clk()+'</b>';
-  app.insertBefore(bar,app.firstChild);
+  app.insertBefore(bar,app.firstChild);if(window.renderFocus)renderFocus(); // Today fits itself to the screen again, now with the bar
   setInterval(()=>{const c=document.getElementById('sys-clk');if(c)c.textContent=clk();},1000);
   let seen=false;try{seen=sessionStorage.getItem('hs:_boot')==='1';sessionStorage.setItem('hs:_boot','1');}catch(e){}
   if(seen||(window.matchMedia&&matchMedia('(prefers-reduced-motion:reduce)').matches))return;
