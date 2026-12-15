@@ -15,7 +15,7 @@
   if(window.matchMedia&&matchMedia('(prefers-reduced-motion:reduce)').matches)return;
   const delay=document.querySelector('.boot')?1700:250;
   setTimeout(()=>{
-    const els=[...document.querySelectorAll('.hid,.rv')];
+    const els=[...document.querySelectorAll('#hud-n,#hud-r')];
     els.forEach(e=>{e.setAttribute('data-t',e.textContent.trim());e.classList.add('gl-run');});
     setTimeout(()=>els.forEach(e=>e.classList.remove('gl-run')),1150);
   },delay);

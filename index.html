@@ -21,47 +21,19 @@
 <link rel="icon" type="image/png" href="icons/favicon-64.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Inter:wght@400;500;600&family=Chakra+Petch:wght@400;500;600;700&family=Share+Tech+Mono&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=16.0.0">
+<link rel="stylesheet" href="css/app.css?v=17.0.0">
 </head>
 <body>
 <div class="app">
 
-<!-- HUNTER CARD -->
-<div class="card" style="border-top:2px solid var(--purple);margin-bottom:1.25rem">
-  <div class="hw">
-    <div>
-      <div class="lbl">Hunter ID</div>
-      <div class="hid" id="h-name">HUNTER</div>
-      <div style="font-size:11px;color:var(--text3);margin-bottom:.875rem" id="h-sub">Active · Solo Hunter</div>
-      <div class="xl"><span>Rank → <span id="nr">D</span></span><span id="rp">0%</span></div>
-      <div class="xb"><div class="xf" id="rb" style="width:0%"></div></div>
-      <div class="xl"><span id="dxl">Today: 0 XP</span><span id="dpl">0 / 0 quests</span></div>
-      <div class="xb"><div class="xf" id="db2" style="width:0%;background:var(--blue)"></div></div>
-    </div>
-    <div>
-      <div style="font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--text3);text-align:right;margin-bottom:4px">Rank</div>
-      <div class="rv" id="rd" style="color:var(--purple)">E</div>
-      <div style="font-size:11px;color:var(--purple);text-align:right;margin-top:3px;font-weight:600;font-family:var(--mono)" id="lvd">Lv. 1</div>
-      <div id="lvbw" style="width:70px;height:3px;background:rgba(139,92,246,.15);border-radius:2px;margin:4px 0 0 auto;overflow:hidden"><div id="lvb" style="height:100%;width:0%;background:var(--purple);border-radius:2px"></div></div>
-      <div style="font-size:11px;color:var(--text3);text-align:right;margin-top:5px;font-family:var(--mono)" id="txl">0 XP</div>
-    </div>
-  </div>
+<!-- TOP BAR: rank, today's progress, next deadline. Tap for details. -->
+<div class="hud">
+  <button class="hud-p" data-sheet="me" aria-label="Show my rank and XP">
+    <span class="hud-k"><span class="hud-r" id="hud-r">E</span><i>Rank</i></span>
+    <span class="hud-m"><span class="hud-1"><b id="hud-n">HUNTER</b><i id="hud-l">Lv. 1</i></span><span class="hud-bar"><span id="hud-b"></span></span><span class="hud-2"><span id="hud-x"></span><span id="hud-k"></span></span><span class="hud-3" id="hud-t"></span></span>
+  </button>
+  <button class="hud-d" id="hud-d" data-sheet="dates"><span class="hud-dc"><b id="hud-dn">0</b><i id="hud-dt">days</i></span><span class="hud-dl" id="hud-dl"></span></button>
 </div>
-
-<!-- COUNTDOWN -->
-<div class="cdc" id="cdc">
-  <div>
-    <div style="font-size:9px;letter-spacing:.13em;text-transform:uppercase;color:rgba(245,158,11,.6);margin-bottom:5px" id="cdl">Deadline</div>
-    <div style="font-size:16px;font-weight:500;color:var(--text);margin-bottom:3px" id="cdd">—</div>
-    <div style="font-size:12px;color:var(--text3)" id="cds">—</div>
-  </div>
-  <div style="text-align:center">
-    <div class="cdn" id="cdn">—</div>
-    <div style="font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:rgba(245,158,11,.6);margin-top:2px">days left</div>
-  </div>
-</div>
-<div id="cd-more" style="margin-bottom:1.25rem"></div>
-<div id="prayer-strip"></div>
 
 <!-- TABS -->
 <div class="tabs">
@@ -73,46 +45,36 @@
   <button class="tab" onclick="switchTab(this,'dreams')">Dreams</button>
 </div>
 
-<!-- TODAY -->
+<!-- TODAY: everything for the day on one screen (js/today.js) -->
 <div class="panel active" id="panel-today">
-  <div class="sg">
-    <div class="st"><div class="sv" id="s1">0/0</div><div class="sl">Done</div></div>
-    <div class="st"><div class="sv" id="s2" style="color:var(--amber)">0</div><div class="sl">Streak 🔥</div></div>
-    <div class="st"><div class="sv" id="s3" style="color:var(--purple)">0</div><div class="sl">XP today</div></div>
-  </div>
-  <div id="tq-wrap" style="display:none">
-    <div class="tq">
-      <div class="lbl" style="color:rgba(245,158,11,.7)">Queued for tomorrow</div>
-      <div id="tq-list"></div>
-    </div>
-  </div>
+  <div id="prayer-strip"></div>
   <div id="backup-nudge"></div>
-  <div id="nextup"></div>
+  <div id="start-nudge"></div>
+  <section class="qw" id="qw">
+    <header class="qw-h"><span class="qw-i">!</span><h2>Quest info</h2></header>
+    <p class="qw-s" id="qw-s"></p>
+    <div id="prays"></div>
+    <div id="nextup"></div>
+    <div id="focus"></div>
+    <button id="qmore" onclick="hsMore()"></button>
+    <button id="rstrip" onclick="document.querySelectorAll('.tab')[1].click()"></button>
+    <p class="qw-w" id="qw-w"></p>
+  </section>
+  <div class="sb-h"><button class="back" onclick="setView('todo')">‹ Back to quests</button></div>
   <div id="board"></div>
-  <div class="card" style="border-left:3px solid var(--incomplete)" id="bad-wrap">
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.6rem">
-      <div class="lbl" style="color:var(--incomplete);margin-bottom:0">⚠️ Bad Habits</div>
-      <span id="bad-count" style="font-size:11px;color:var(--text3);font-family:var(--mono)"></span>
-    </div>
-    <div id="bad-list"></div>
-    <div id="bad-add"></div>
-  </div>
-  <div class="card">
-    <div class="lbl">Daily log</div>
-    <textarea class="nta" id="nta" placeholder="What got done, what got skipped, and why. Be honest."></textarea>
-    <div class="arow">
-      <button class="btn ba" onclick="addNoteEntry()">+ Add entry</button>
-    </div>
-    <div class="arow" style="margin-top:8px">
-      <button class="btn bp" id="sbtn" onclick="saveDay()">Save &amp; close day</button>
-      <button class="btn bg" onclick="markAllDone()" title="Marks every remaining task as complete, then saves">✓ Mark all complete</button>
-    </div>
-  </div>
-  <div class="kbd-hint">Shortcuts: <b>1–6</b> tabs · <b>D</b> done · <b>S</b> skip · <b>N</b> write log · <b>Ctrl+Z</b> undo</div>
   <div class="card" id="sealed-wrap" style="display:none">
     <div class="lbl">Inactive subjects</div>
     <div class="spw" id="sealed-list"></div>
     <div style="font-size:11px;color:var(--text3);margin-top:8px">Enable in Settings → Subjects when ready.</div>
+  </div>
+  <div id="tfoot">
+    <div class="dock">
+      <button data-sheet="add"><b>+</b><span>Add task</span></button>
+      <button data-sheet="bad"><b>!</b><span id="dk-bad">Habits</span></button>
+      <button id="dk-all" onclick="setView(hsView()==='all'?'todo':'all')"><b>≡</b><span>Subjects</span></button>
+      <button data-sheet="log"><b>✓</b><span>Close day</span></button>
+    </div>
+  <div class="kbd-hint">Shortcuts: <b>1–6</b> tabs · <b>D</b> done · <b>S</b> skip · <b>N</b> write log · <b>Ctrl+Z</b> undo</div>
   </div>
 </div>
 
@@ -168,85 +130,33 @@
 
 <!-- SETTINGS -->
 <div class="panel" id="panel-settings">
+  <div id="set-menu"></div>
+  <button class="back" id="set-back" onclick="openSetting(null)">‹ Back to settings</button>
 
-  <!-- BUILD YOUR SETUP -->
-  <div class="card" id="setup-card">
-    <div class="stit">Starter setup</div>
-    <div id="setup-body"></div>
-    <div id="install-slot"></div>
-  </div>
-
-  <div class="card">
-    <div class="stit">Prayer times</div>
-    <div id="prayer-body"></div>
-  </div>
-
-  <div class="card">
-    <div class="stit">Reminders</div>
-    <div id="remind-body"></div>
-  </div>
-
-  <!-- DATA MANAGEMENT — top so it's always easy to find -->
-  <div class="card">
-    <div class="stit">💾 Your data</div>
-    <div class="data-info">
-      <strong>Where it lives:</strong> this browser's localStorage on this device.<br>
-      Chrome and Firefox have separate storage — pick one and stick to it.<br>
-      Incognito mode = data gone when tab closes. Normal mode = stays until you clear it.<br><br>
-      <strong>Backup regularly</strong> — export keeps a copy on your PC that survives browser resets.
-    </div>
+  <div class="card" data-set="data">
+    <div class="stit">Your data</div>
+    <div class="info-txt">Your tasks, XP and history are saved only in this browser. Make a backup once a week so you never lose them.</div>
     <div class="data-btns">
-      <button class="btn ba" onclick="exportData()">⬇ Export backup (.json)</button>
-      <label class="file-label">⬆ Import backup <input type="file" accept=".json" onchange="importData(this)"></label>
+      <button class="btn bp" onclick="exportData()">Export backup</button>
+      <label class="file-label">Import backup <input type="file" accept=".json" onchange="importData(this)"></label>
     </div>
-    <div style="font-size:11px;color:var(--text3);margin-bottom:1rem;line-height:1.6">
-      Export saves everything: XP, rank, history, subjects, tasks, streak, notes.<br>
-      Import loads it all back — works after a reset, browser switch, or new device.<br>
-      <strong style="color:var(--text2)">Reset first, then import = clean restore.</strong>
-    </div>
-    <div style="padding-top:1rem;border-top:1px solid var(--border)">
-      <div class="lbl" style="color:rgba(239,68,68,.5)">Reset</div>
-      <div style="font-size:12px;color:var(--text3);margin-bottom:10px;line-height:1.6">
-        Wipes everything — XP, rank, history, subjects, tasks, streak, notes.<br>
-        Export a backup first if you want to restore later.
-      </div>
+    <div class="info-txt">To move to another phone or computer, export here and import there.</div>
+    <div class="danger">
+      <b>Reset everything</b>
+      <div class="info-txt">Deletes all XP, history, subjects, tasks and notes. Export a backup first.</div>
       <button class="btn br" onclick="resetAll()">Reset everything</button>
     </div>
   </div>
 
-  <div class="card">
-    <div class="stit">⏳ Deadlines</div>
-    <div id="deadlines-list"></div>
+  <div class="card" data-set="clear">
+    <div class="stit">Clear subjects</div>
+    <div class="info-txt">Removes every subject and its tasks so you can load or build a new plan. Your XP, history and streak stay.</div>
+    <button class="btn br" onclick="resetSubjsOnly()">Clear all subjects</button>
   </div>
 
-  <div class="card">
-    <div class="stit">⚠️ Bad habits</div>
-    <div style="font-size:12px;color:var(--text3);margin-bottom:10px;line-height:1.6">Things you're trying to avoid. Check one off on the Today tab if it happened — it costs XP. Today's number never shows below 0, but a bad enough day lowers your total. It can also tint that day red on the Stats heatmap if it outweighs what you got done.</div>
-    <div id="badhabits-list"></div>
-  </div>
-
-  <div class="card">
-    <div class="stit">🪪 Profile</div>
-    <label class="il">Hunter name</label>
-    <input type="text" class="inf" id="ci-name" placeholder="e.g. HUNTER01" maxlength="30">
-    <label class="il">Subtitle</label>
-    <input type="text" class="inf" id="ci-sub2" placeholder="e.g. Active · Solo Hunter" maxlength="60">
-    <label class="il">XP per completed task</label>
-    <input type="number" class="inf" id="ci-xptask" min="1" max="1000">
-    <label class="il">XP penalty per bad habit</label>
-    <input type="number" class="inf" id="ci-xpbad" min="0" max="1000">
-    <label class="il" for="ci-fx">System reactions</label>
-    <select class="slf" id="ci-fx"><option value="full">Full: messages, sparks and banners</option><option value="calm">Calm: messages only</option><option value="off">Off</option></select>
-    <button class="btn bp" onclick="saveCfg()">Save profile</button>
-  </div>
-
-  <div class="card">
-    <div class="stit">📋 Subjects — add anything here</div>
-    <div style="font-size:12px;color:var(--text3);margin-bottom:1rem;line-height:1.65;padding:9px 11px;background:rgba(255,255,255,.02);border-radius:8px;border:1px solid var(--border)">
-      Subjects are just categories — name them anything.<br>
-      <strong style="color:var(--text2)">Examples:</strong> Study · Workout · Code · Reading · Sleep schedule<br>
-      Toggle the switch to seal/unseal. New semester? Swap subjects here — XP and history stay.
-    </div>
+  <div class="card" data-set="subjects">
+    <div class="stit">Subjects and tasks</div>
+    <div class="info-txt">A subject is a group of tasks, such as Study or Workout. Switch one off to hide it for a while. Add or change tasks on the Today tab.</div>
     <div class="sjl" id="slist"></div>
     <div style="padding-top:1rem;border-top:1px solid var(--border)">
       <div class="lbl" style="margin-bottom:.75rem">Add new subject</div>
@@ -267,10 +177,53 @@
     </div>
   </div>
 
-  <div class="card" style="border-color:rgba(139,92,246,.15)">
-    <div class="lbl" style="color:rgba(139,92,246,.6)">Clear subjects only</div>
-    <div style="font-size:12px;color:var(--text3);margin-bottom:10px;line-height:1.6">Removes all subjects and their base tasks so you can start a fresh set (e.g. new semester, new goals). XP, history, and streak are untouched.</div>
-    <button class="btn bp" onclick="resetSubjsOnly()">Clear all subjects</button>
+  <div class="card" data-set="deadlines">
+    <div class="stit">Deadlines</div>
+    <div id="deadlines-list"></div>
+  </div>
+
+  <div class="card" data-set="habits">
+    <div class="stit">Bad habits</div>
+    <div class="info-txt">Things you want to avoid. If one happens, tick it under Habits on the Today tab and it costs you XP.</div>
+    <div id="badhabits-list"></div>
+  </div>
+
+  <div class="card" data-set="setup" id="setup-card">
+    <div class="stit">Starter setup</div>
+    <div id="setup-body"></div>
+    <div id="install-slot"></div>
+  </div>
+
+  <div class="card" data-set="profile">
+    <div class="stit">Profile</div>
+    <label class="il">Hunter name</label>
+    <input type="text" class="inf" id="ci-name" placeholder="e.g. HUNTER01" maxlength="30">
+    <label class="il">Subtitle</label>
+    <input type="text" class="inf" id="ci-sub2" placeholder="e.g. Active · Solo Hunter" maxlength="60">
+    <label class="il">XP per completed task</label>
+    <input type="number" class="inf" id="ci-xptask" min="1" max="1000">
+    <label class="il" for="ci-xpstep">XP per finished roadmap step</label>
+    <input type="number" class="inf" id="ci-xpstep" min="0" max="1000">
+    <label class="il">XP penalty per bad habit</label>
+    <input type="number" class="inf" id="ci-xpbad" min="0" max="1000">
+    <label class="il" for="ci-fx">System reactions</label>
+    <select class="slf" id="ci-fx"><option value="full">Full: messages, sparks and banners</option><option value="calm">Calm: messages only</option><option value="off">Off</option></select>
+    <button class="btn bp" onclick="saveCfg()">Save profile</button>
+  </div>
+
+  <div class="card" data-set="sound">
+    <div class="stit">Sounds</div>
+    <div id="sound-body"></div>
+  </div>
+
+  <div class="card" data-set="prayer">
+    <div class="stit">Prayer and quiet time</div>
+    <div id="prayer-body"></div>
+  </div>
+
+  <div class="card" data-set="remind">
+    <div class="stit">Reminders</div>
+    <div id="remind-body"></div>
   </div>
 
 </div>
@@ -279,25 +232,111 @@
 <div class="panel" id="panel-roadmap"><div id="rm-root"></div></div>
 
 <div class="panel" id="panel-dreams">
-  <div id="dreams-list"></div>
   <div id="goals-list"></div>
+  <div id="dreams-list"></div>
   <div id="quotes-list"></div>
 </div>
 
+<!-- SHEETS: opened from the top bar and the dock -->
+<div class="sh" id="sh-me"><div class="sh-b" role="dialog" aria-modal="true" aria-label="Hunter card"><div class="sh-h"><b>Hunter card</b><button class="sh-x" aria-label="Close">&times;</button></div>
+<div class="card" style="border-top:2px solid var(--purple)">
+  <div class="hw">
+    <div>
+      <div class="lbl">Hunter ID</div>
+      <div class="hid" id="h-name">HUNTER</div>
+      <div style="font-size:11px;color:var(--text3);margin-bottom:.875rem" id="h-sub">Active · Solo Hunter</div>
+      <div class="xl"><span>Rank → <span id="nr">D</span></span><span id="rp">0%</span></div>
+      <div class="xb"><div class="xf" id="rb" style="width:0%"></div></div>
+      <div class="xl"><span id="dxl">Today: 0 XP</span><span id="dpl">0 / 0 quests</span></div>
+      <div class="xb"><div class="xf" id="db2" style="width:0%;background:var(--blue)"></div></div>
+    </div>
+    <div>
+      <div style="font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--text3);text-align:right;margin-bottom:4px">Rank</div>
+      <div class="rv" id="rd" style="color:var(--purple)">E</div>
+      <div style="font-size:11px;color:var(--purple);text-align:right;margin-top:3px;font-weight:600;font-family:var(--mono)" id="lvd">Lv. 1</div>
+      <div id="lvbw" style="width:70px;height:3px;background:rgba(139,92,246,.15);border-radius:2px;margin:4px 0 0 auto;overflow:hidden"><div id="lvb" style="height:100%;width:0%;background:var(--purple);border-radius:2px"></div></div>
+      <div style="font-size:11px;color:var(--text3);text-align:right;margin-top:5px;font-family:var(--mono)" id="txl">0 XP</div>
+    </div>
+  </div>
 </div>
-<script src="js/prayer.js?v=16.0.0"></script>
-<script src="js/reminders.js?v=16.0.0"></script>
-<script src="js/insights.js?v=16.0.0"></script>
-<script src="js/setup.js?v=16.0.0"></script>
-<script src="js/app.js?v=16.0.0"></script>
+
+  <div class="sg">
+    <div class="st"><div class="sv" id="s1">0/0</div><div class="sl">Done</div></div>
+    <div class="st"><div class="sv" id="s2" style="color:var(--amber)">0</div><div class="sl">Streak 🔥</div></div>
+    <div class="st"><div class="sv" id="s3" style="color:var(--purple)">0</div><div class="sl">XP today</div></div>
+  </div>
+</div></div>
+<div class="sh" id="sh-dates"><div class="sh-b" role="dialog" aria-modal="true" aria-label="Deadlines"><div class="sh-h"><b>Deadlines</b><button class="sh-x" aria-label="Close">&times;</button></div>
+<div class="cdc" id="cdc">
+  <div>
+    <div style="font-size:9px;letter-spacing:.13em;text-transform:uppercase;color:rgba(245,158,11,.6);margin-bottom:5px" id="cdl">Deadline</div>
+    <div style="font-size:16px;font-weight:500;color:var(--text);margin-bottom:3px" id="cdd">—</div>
+    <div style="font-size:12px;color:var(--text3)" id="cds">—</div>
+  </div>
+  <div style="text-align:center">
+    <div class="cdn" id="cdn">—</div>
+    <div style="font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:rgba(245,158,11,.6);margin-top:2px">days left</div>
+  </div>
+</div>
+<div id="cd-more" style="margin-bottom:1.25rem"></div>
+</div></div>
+<div class="sh" id="sh-add"><div class="sh-b" role="dialog" aria-modal="true" aria-label="Add a task"><div class="sh-h"><b>Add a task</b><button class="sh-x" aria-label="Close">&times;</button></div>
+  <div id="ad-form">
+    <input class="inf" id="ad-i" data-first type="text" maxlength="160" placeholder="What do you need to do?" aria-label="New task">
+    <div class="tr-row" id="ad-t"><button class="tb" data-k="today" data-c="st">Today only</button><button class="tb" data-k="base" data-c="sb">Every day</button><button class="tb" data-k="tmr" data-c="sm">Tomorrow</button></div>
+    <label class="il" for="ad-s">Subject</label>
+    <select class="slf" id="ad-s"></select>
+    <button class="btn bp" onclick="quickAdd()">+ Add task</button>
+  </div>
+  <div id="ad-none" class="info-txt">Create a subject first in Settings, Subjects. Tasks live inside subjects.</div>
+  <div id="tq-wrap" style="display:none">
+    <div class="tq">
+      <div class="lbl" style="color:rgba(245,158,11,.7)">Queued for tomorrow</div>
+      <div id="tq-list"></div>
+    </div>
+  </div>
+</div></div>
+<div class="sh" id="sh-bad"><div class="sh-b" role="dialog" aria-modal="true" aria-label="Bad habits"><div class="sh-h"><b>Bad habits</b><button class="sh-x" aria-label="Close">&times;</button></div>
+  <div id="bad-wrap">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:.6rem">
+      <div class="lbl" style="color:var(--incomplete);margin-bottom:0">⚠️ Bad Habits</div>
+      <span id="bad-count" style="font-size:11px;color:var(--text3);font-family:var(--mono)"></span>
+    </div>
+    <div id="bad-list"></div>
+    <div id="bad-add"></div>
+  </div>
+</div></div>
+<div class="sh" id="sh-log"><div class="sh-b" role="dialog" aria-modal="true" aria-label="Log and close the day"><div class="sh-h"><b>Log and close the day</b><button class="sh-x" aria-label="Close">&times;</button></div>
+    <textarea class="nta" id="nta" data-first placeholder="What got done, what got skipped, and why. Be honest."></textarea>
+    <div class="arow">
+      <button class="btn ba" onclick="addNoteEntry()">+ Add entry</button>
+    </div>
+    <div class="arow" style="margin-top:8px">
+      <button class="btn bp" id="sbtn" onclick="saveDay()">Save &amp; close day</button>
+      <button class="btn bg" onclick="markAllDone()" title="Marks every remaining task as complete, then saves">✓ Mark all complete</button>
+    </div>
+</div></div>
+<div class="sh" id="sh-edit"><div class="sh-b" role="dialog" aria-modal="true" aria-label="Task options"><div class="sh-h"><b>Task options</b><button class="sh-x" aria-label="Close">&times;</button></div>
+  <div id="edit-body"></div>
+</div></div>
+
+</div>
+<script src="js/prayer.js?v=17.0.0"></script>
+<script src="js/reminders.js?v=17.0.0"></script>
+<script src="js/insights.js?v=17.0.0"></script>
+<script src="js/setup.js?v=17.0.0"></script>
+<script src="js/sound.js?v=17.0.0"></script>
+<script src="js/today.js?v=17.0.0"></script>
+<script src="js/app.js?v=17.0.0"></script>
 
 <canvas id="fx"></canvas>
-<script src="js/fx.js?v=16.0.0"></script>
+<script src="js/scene.js?v=17.0.0"></script>
+<script src="js/fx.js?v=17.0.0"></script>
 
-<script src="js/icons.js?v=16.0.0"></script>
+<script src="js/icons.js?v=17.0.0"></script>
 
-<script src="js/intro.js?v=16.0.0"></script>
-<script src="js/pwa.js?v=16.0.0"></script>
+<script src="js/intro.js?v=17.0.0"></script>
+<script src="js/pwa.js?v=17.0.0"></script>
 
 </body>
 </html>

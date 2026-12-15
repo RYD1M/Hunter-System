@@ -109,13 +109,13 @@ window.hsLoadSetup=async function(text){
   save();window.updatePrayerTasks&&updatePrayerTasks();refreshSavedToday();
   renderCD();renderBoard();renderCard();renderSealed();renderBadHabits();window.renderPrayerStrip&&renderPrayerStrip();
   document.querySelector('.tab').click();scrollTo(0,0);
-  sysAlert('Your setup is ready. Change anything in Settings or Roadmap.');
+  hsSound('clear');sysAlert('Your setup is ready. Change anything in Settings or Roadmap.');
   return true;
 };
 
 window.openSetupGuide=function(){
   document.querySelectorAll('.tab')[4].click();
-  document.getElementById('setup-card').scrollIntoView({block:'start'});
+  openSetting(document.getElementById('setup-card'));
 };
 
 function downloadTemplate(){

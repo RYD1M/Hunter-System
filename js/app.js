@@ -5,7 +5,7 @@
 //       phone tab bar, weekly review, backup reminder
 // ════════════════════════════════════════════════════════
 
-const DEFAULT_CFG={hunterName:'HUNTER01',subtitle:'Active · Solo Hunter',xpPerTask:25,xpPerBadHabit:15};
+const DEFAULT_CFG={hunterName:'HUNTER01',subtitle:'Active · Solo Hunter',xpPerTask:25,xpPerBadHabit:15,xpPerStep:100};
 
 // Multiple deadlines — each: {id, label, date, subtext, icon, color}. Ships empty.
 const DEFAULT_DEADLINES=[];
@@ -105,9 +105,9 @@ function stats(){
   // what actually gets saved and permanently counted toward your total, so excessive bad
   // habits really do eat into accumulated XP, not just cancel out today's own number.
   const rawTodXP=done*xp-badCount*bhxp;
-  const todXP=Math.max(0,rawTodXP); // what's DISPLAYED for "today" — this alone never shows negative
+  const rmAllXP=rmXPOn(),todXP=Math.max(0,rawTodXP+rmXPOn(TODAY)); // what's DISPLAYED for "today" — this alone never shows negative
   const pastXP=getHist().filter(h=>h.date!==TODAY).reduce((a,h)=>a+(h.xp||0),0);
-  const totXP=Math.max(0,pastXP+rawTodXP); // grand total floors at 0 overall, but a bad-enough day can pull it down
+  const totXP=Math.max(0,pastXP+rawTodXP+rmAllXP); // grand total floors at 0 overall, but a bad-enough day can pull it down
   const ri=rankIndexForXP(totXP);
   const rank=rankNameForIndex(ri);
   const curT=thresholdForIndex(ri),nextT=thresholdForIndex(ri+1);
@@ -152,7 +152,7 @@ const _gs=(k,fb)=>{try{return localStorage.getItem(k)||fb;}catch{return fb;}};
 
 const getCfg=()=>{
   const c={...DEFAULT_CFG,...(_g('hs:cfg',null)||{})},t=Number(c.xpPerTask),b=Number(c.xpPerBadHabit);
-  c.xpPerTask=t>0&&isFinite(t)?t:DEFAULT_CFG.xpPerTask;c.xpPerBadHabit=b>=0&&isFinite(b)?b:DEFAULT_CFG.xpPerBadHabit;
+  c.xpPerTask=t>0&&isFinite(t)?t:DEFAULT_CFG.xpPerTask;c.xpPerBadHabit=b>=0&&isFinite(b)?b:DEFAULT_CFG.xpPerBadHabit;const q=Number(c.xpPerStep);c.xpPerStep=q>=0&&isFinite(q)&&c.xpPerStep!==null?q:DEFAULT_CFG.xpPerStep;
   return c;
 };
 const setCfg=v=>_s('hs:cfg',v);
@@ -233,7 +233,7 @@ function renderBackupNudge(){
 const IMPORT_SHAPE={
   'hs:subjs':'array','hs:hist':'array','hs:deadlines':'array','hs:badhabits':'array',
   'hs:dreams':'array','hs:goals':'array','hs:quotes':'array','hs:tmr':'array',
-  'hs:cfg':'object','hs:roadmap':'object','hs:streak':'number'
+  'hs:cfg':'object','hs:roadmap':'object','hs:rmxp':'object','hs:streak':'number'
 };
 function importShapeOk(key,value){
   const expected=IMPORT_SHAPE[key];
@@ -307,7 +307,7 @@ async function importData(input){
         sysAlert('Import failed — browser storage is probably full. Your previous data was put back; nothing changed.');
         input.value='';return;
       }
-      sysAlert('Backup loaded successfully. Reloading...');
+      sysAlert('Backup loaded successfully. Reloading...');hsSound('clear');
       setTimeout(()=>location.reload(),900);
     }catch{sysAlert('Could not read file. Make sure it\'s a valid Hunter System .json backup.');input.value='';}
   };
@@ -319,7 +319,8 @@ async function resetAll(){
   if(!(await sysConfirm('RESET EVERYTHING?\n\nThis deletes all XP, rank, history, subjects, tasks, streak, and notes.\n\nExport a backup first if you want to recover later.\n\nCannot be undone.')))return;
   getAllHsKeys().forEach(k=>localStorage.removeItem(k));
   sysAlert('All data cleared. Reloading...');
-  location.reload();
+  // nothing may be saved again before the page reloads; the short wait lets the power-down be heard
+  document.body.inert=true;setTimeout(()=>{getAllHsKeys().forEach(k=>localStorage.removeItem(k));location.reload();},hsSoundLabel()==='On'?1500:300);
 }
 
 // Reset subjects only
@@ -422,7 +423,53 @@ function checkStreakGap(){
   if(last<TODAY&&!streakContinues(last,TODAY))_s('hs:streak',0); // last known activity isn't yesterday — streak broke
 }
 
+// Damaged saved data (a hand-edited backup, a browser crash) must never stop the app from opening.
+// Runs once at start-up: keeps everything readable, drops only the broken parts, and puts the
+// untouched original next to it as hsr:damaged:<key>.
+const isObj=v=>!!v&&typeof v==='object'&&!Array.isArray(v),realDay=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&!isNaN(new Date(v+'T12:00:00'));
+const REPAIR=(()=>{
+  let n=0;const id=p=>p+Date.now().toString(36)+(n++),txt=(v,f='')=>typeof v==='string'?v:typeof v==='number'&&isFinite(v)?String(v):f,num=v=>Number.isFinite(Number(v))&&v!==null&&typeof v!=='object'?Number(v):0;
+  const list=f=>v=>(Array.isArray(v)?v:[]).filter(isObj).map(f).filter(Boolean),col=(v,f)=>/^#[0-9a-f]{3,8}$/i.test(v||'')?v:f,uniq=(l,p)=>{const u=new Set();return l.map(z=>{let k=txt(z.id);if(!k||u.has(k))k=id(p);u.add(k);return{...z,id:k};});};
+  const notes=list(e=>txt(e.text)?{...e,t:txt(e.t),text:txt(e.text)}:null),cards=(p,k)=>v=>uniq(list(c=>txt(c[k])?{...c,[k]:txt(c[k]),icon:txt(c.icon,'⭐'),...(k==='title'?{desc:txt(c.desc)}:{author:txt(c.author)})}:null)(v),p);
+  return{
+    'hs:subjs':v=>uniq(list(s=>({...s,name:txt(s.name)||'Subject',color:col(s.color,'#3B82F6'),priority:['CRITICAL','HIGH','KEEP_ALIVE','NORMAL'].includes(s.priority)?s.priority:'HIGH',active:!!s.active,
+      tasks:(Array.isArray(s.tasks)?s.tasks:[]).map(t=>typeof t==='string'?{text:t}:t).filter(t=>isObj(t)&&txt(t.text).trim()).map(t=>{const o={...t,text:txt(t.text)};if(o.days!==undefined){o.days=(Array.isArray(o.days)?o.days:[]).filter(d=>Number.isInteger(d)&&d>=0&&d<7);if(!o.days.length)delete o.days;}return o;})}))(v),'s'),
+    'hs:hist':list(h=>realDay(h.date)?{...h,done:num(h.done),total:num(h.total),xp:num(h.xp),notes:txt(h.notes),notesLog:notes(h.notesLog),bySubject:list(b=>({...b,name:txt(b.name),done:num(b.done),total:num(b.total)}))(h.bySubject),badHabits:list(b=>b)(h.badHabits),badCount:num(h.badCount)}:null),
+    'hs:deadlines':v=>uniq(list(d=>realDay(d.date)?{...d,label:txt(d.label)||'Deadline',subtext:txt(d.subtext),icon:txt(d.icon),color:col(d.color,'#F59E0B')}:null)(v),'dl_'),
+    'hs:badhabits':v=>uniq(list(b=>txt(b.name)?{...b,name:txt(b.name),icon:txt(b.icon),color:col(b.color,'#EF4444')}:null)(v),'bh_'),
+    'hs:dreams':cards('d_','title'),'hs:goals':cards('g_','title'),'hs:quotes':cards('q_','quote'),
+    'hs:tmr':list(t=>txt(t.text)&&txt(t.subjectId)?{...t,text:txt(t.text),subjectId:txt(t.subjectId)}:null),
+    'hs:cfg':v=>isObj(v)?{...v,...(v.hunterName!==undefined?{hunterName:txt(v.hunterName,'HUNTER01')}:{}),...(v.subtitle!==undefined?{subtitle:txt(v.subtitle)}:{})}:null,
+    'hs:roadmap':v=>isObj(v)&&Array.isArray(v.tracks)?{...v,tracks:uniq(list(t=>{const o={...t,name:txt(t.name)||'Roadmap',color:col(t.color,'#8B5CF6'),note:txt(t.note),
+      topics:uniq(list(p=>({...p,name:txt(p.name)||'Step',goal:txt(p.goal),src:txt(p.src),status:['todo','learning','passed'].includes(p.status)?p.status:'todo'}))(t.topics),'x').map((p,i)=>({...p,n:i+1}))};
+      if(o.due!==undefined&&!(isObj(o.due)&&realDay(o.due.date)))delete o.due;return o;})(v.tracks),'x')}:null,
+    'hs:rmxp':v=>isObj(v)?Object.fromEntries(Object.entries(v).filter(([,e])=>isObj(e)&&realDay(e.d)&&num(e.xp)>=0)):null,
+    'hs:remind':v=>isObj(v)?v:null,'hs:prayer':v=>isObj(v)?v:null,'hs:streakPrev':v=>isObj(v)?v:null,
+    'hs:streak':v=>Math.max(0,Math.floor(num(v))),
+    'hs:d:':v=>isObj(v)?{...v,checks:isObj(v.checks)?v.checks:{},extras:list(e=>txt(e.text)&&txt(e.subjectId)?{...e,text:txt(e.text),subjectId:txt(e.subjectId)}:null)(v.extras),...(v.snap!==undefined?{snap:list(z=>z)(v.snap)}:{})}:null,
+    'hs:bad:':v=>(Array.isArray(v)?v:[]).filter(z=>typeof z==='string'),'hs:nlog:':notes
+  };
+})();
+function repairStorage(){
+  let fixed=0;
+  // Healthy: nothing that was saved would be lost or changed. Missing optional fields are not damage.
+  const healthy=(a,b)=>{if(a===b)return true;if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b))return false;
+    return(!Array.isArray(a)||a.length===b.length)&&Object.keys(a).every(k=>healthy(a[k],b[k]));};
+  getAllHsKeys().forEach(k=>{
+    const raw=localStorage.getItem(k);let next;
+    if(k==='hs:last'){if(raw===''||realDay(raw))return;next=null;}
+    else{
+      const f=REPAIR[k]||REPAIR[(k.match(/^hs:(?:d|bad|nlog):/)||[''])[0]];if(!f)return;
+      let v;try{v=JSON.parse(raw);next=f(v);}catch{next=null;}
+      if(next!==null&&healthy(v,next)){if(JSON.stringify(next)!==JSON.stringify(v))_s(k,next);return;} // only missing parts were filled in
+    }
+    try{localStorage.setItem('hsr:damaged:'+k,raw);}catch{}
+    if(next===null)localStorage.removeItem(k);else _s(k,next);fixed++;
+  });
+  return fixed;
+}
 function init(){
+  let fixed=0;try{fixed=repairStorage();}catch(e){console.error('repair failed',e);}
   // Device sync was removed in v15.3: erase the GitHub token and state it kept in this browser.
   try{Object.keys(localStorage).filter(k=>k.startsWith('hsync:')).forEach(k=>localStorage.removeItem(k));}catch{}
   migrateLegacyNotes();
@@ -445,11 +492,13 @@ function init(){
       if(ds&&(new Date(TODAY)-new Date(ds))>3*86400000)localStorage.removeItem(k);
     }
   });}catch{}
+  syncRmXP(); // steps finished before roadmaps gave XP still count
   renderCD();renderCard();renderBoard();renderTmr();renderSealed();renderDreams();renderBadHabits();
   loadCfgForm();renderSList();renderDeadlines();renderBadHabitSettings();renderBackupNudge();
   document.getElementById('nta').value='';
   setInterval(renderCD,60000);
   (window.HS_HOOKS||[]).forEach(f=>{try{f();}catch(e){console.error('start-up hook failed',e);}});
+  if(fixed)console.info('Hunter System: repaired '+fixed+' saved value(s). Originals are kept under hsr:damaged:');
   if(recoveredCount>0)sysAlert('Recovered '+recoveredCount+' day'+(recoveredCount===1?'':'s')+' of progress that hadn\'t been saved. Check History — they\'re marked "auto-recovered."');
 }
 
@@ -461,6 +510,7 @@ let deadlinesMoreOpen=false;
 function toggleMoreDeadlines(){deadlinesMoreOpen=!deadlinesMoreOpen;renderCD();}
 
 function renderCD(){
+  renderHudDate();
   const cdc=document.getElementById('cdc');
   const moreEl=document.getElementById('cd-more');
   const all=getDeadlines();
@@ -516,6 +566,7 @@ function renderCard(){
   document.getElementById('s1').textContent=done+'/'+tot;
   document.getElementById('s2').textContent=liveStreak();
   document.getElementById('s3').textContent=todXP;
+  renderHud();
 }
 
 // ── RENDER BOARD ─────────────────────────────────────────
@@ -537,13 +588,17 @@ function subjInfo(s,d){
   return {allT,doneL,undone,other,tot:allT.length,done:doneL.length,all:allT.length>0&&!undone.length};
 }
 const nuSkip=new Set(); // v14: tasks skipped in "Next quest" this session
+let nowKey=null; // v17: a task chosen with "Do this now"
 function pickNext(active,info){
-  for(let pass=0;pass<2;pass++){
-    for(const g of T_GROUPS){for(const s of active.filter(g.f)){const i=info.get(s.id);
-      const t=i.undone.find(t=>pass||!nuSkip.has(s.id+':'+t.type+':'+t.idx));if(t)return {s,t,g};}}
-    nuSkip.clear(); // everything left was skipped — start the cycle over
-  }
-  return null;
+  const P=hsPrayers(),all=[];
+  T_GROUPS.forEach(g=>active.filter(g.f).forEach(s=>info.get(s.id).undone.forEach(t=>
+    all.push({s,t,g,k:s.id+':'+t.type+':'+t.idx,pray:!!P&&P.sid===s.id&&t.type==='r'&&P.items.some(p=>p.idx===t.idx)}))));
+  const own=all.find(c=>c.k===nowKey);if(own)return own;nowKey=null;
+  // Prayers have their own row with times, so they only come up here when nothing else is left.
+  const rest=all.filter(c=>!c.pray),c=rest.length?rest:all;if(!c.length)return null;
+  const n=c.find(z=>!nuSkip.has(z.k));if(n)return n;
+  c.forEach(z=>nuSkip.delete(z.k)); // everything left was skipped — start the cycle over
+  return c[0];
 }
 function renderNextUp(pick,any,tot){
   const el=document.getElementById('nextup');if(!el)return;
@@ -552,37 +607,38 @@ function renderNextUp(pick,any,tot){
   if(!pick&&!tot){ // active subjects, but nothing to do today
     L.innerHTML=isRestDay(TODAY)
       ?'<div class="nl">Rest day</div><div class="nt">No quests planned for today</div><div class="ns">Your streak is safe. Recover, Hunter.</div>'
-      :'<div class="nl">No quests yet</div><div class="nt">Add your first task below</div><div class="ns">Open a subject and press + Add task.</div>';
+      :'<div class="nl">No quests yet</div><div class="nt">Add your first task</div><div class="ns">Press Add task below.</div>';
     box.appendChild(L);el.appendChild(box);return;
   }
   if(!pick){
-    L.innerHTML='<div class="nl" style="color:var(--green)">All done</div><div class="nt">Every task is complete 🎉</div><div class="ns">Write your daily log below, then save &amp; close the day.</div>';
-    box.appendChild(L);el.appendChild(box);return;
+    L.innerHTML='<div class="nl">Quest cleared</div><div class="nt">Every task is complete</div><div class="ns">Reward: '+(tot*getCfg().xpPerTask)+' XP. Write one line, then close the day.</div>';
+    const cl=mk('button','nb'),w=mk('div','nbw');cl.textContent='Close day';cl.dataset.sheet='log';w.appendChild(cl);box.appendChild(L);box.appendChild(w);el.appendChild(box);return;
   }
-  L.innerHTML='<div class="nl">'+(pick.g.hobby?'Optional quest':'Next quest')+'</div><div class="nt">'+x(pick.t.text)+'</div><div class="ns" style="color:'+pick.s.color+'">● '+x(pick.s.name)+'</div>';
+  L.innerHTML='<div class="nl">Do now <span>'+x(pick.s.name)+'</span></div><div class="nt">'+x(pick.t.text)+'</div>';
   const b=mk('button','nb');b.textContent='✓ Done';
-  b.onclick=()=>toggleTask(pick.s.id,pick.t.idx,pick.t.type,null);
+  b.onclick=()=>hsFinish(pick.s.id,pick.t.idx,pick.t.type);
   const sk=mk('button','nb nb2');sk.textContent='Skip';sk.title='Show a different quest';
-  sk.onclick=()=>{nuSkip.add(pick.s.id+':'+pick.t.type+':'+pick.t.idx);renderBoard();};
+  sk.onclick=()=>{nowKey=null;nuSkip.add(pick.s.id+':'+pick.t.type+':'+pick.t.idx);renderBoard();};
   const bw=mk('div','nbw');bw.appendChild(sk);bw.appendChild(b);
   box.appendChild(L);box.appendChild(bw);el.appendChild(box);
 }
 function renderBoard(){
   const subjs=getSubjs(),d=getDD(),board=document.getElementById('board');
   // Re-drawing must not lose what someone is typing: remember the focused field, restore it after.
-  const foc=document.activeElement,fk=foc&&foc.dataset&&board.contains(foc)?foc.dataset.fk:null,pos=fk&&foc.type==='text'?foc.selectionStart:null;
-  if(fk)setTimeout(()=>{const f=board.querySelector('[data-fk="'+fk+'"]');if(f&&document.activeElement!==f){f.focus({preventScroll:true});if(pos!==null)try{f.setSelectionRange(pos,pos);}catch{}}},0);
+  const foc=document.activeElement,fk=foc&&foc.dataset&&foc.closest('#board,#sh-edit')?foc.dataset.fk:null,pos=fk&&foc.type==='text'?foc.selectionStart:null;
+  if(fk)setTimeout(()=>{const f=document.querySelector('[data-fk="'+fk+'"]');if(f&&document.activeElement!==f){f.focus({preventScroll:true});if(pos!==null)try{f.setSelectionRange(pos,pos);}catch{}}},0);
   board.innerHTML='';
   const active=subjs.filter(s=>s.active);
   if(!active.length){
     board.innerHTML=subjs.length
       ?'<div style="color:var(--text3);font-size:13px;padding:1rem 0 .5rem">No active subjects. Go to <strong style="color:var(--text2)">Settings → Subjects</strong> to add or activate some.</div>'
-      :'<div class="card"><div class="stit">Welcome, Hunter</div><div class="info-txt">Your board is empty. Start with a ready-made setup and change it as you go, or build your own from scratch.</div><div class="btn-row"><button class="btn bp" onclick="hsLoadStarter()">Use the starter setup</button><button class="btn ba" onclick="openSetupGuide()">Make my own</button></div></div>';
-    renderNextUp(null,false);return;
+      :'<div class="card"><div class="stit">Welcome, Hunter</div><div class="info-txt">Your board is empty. Start with a ready-made setup and change it as you go, or build your own from scratch.</div><div class="btn-row"><button class="btn bp" onclick="hsLoadStarter()">Use the starter setup</button><button class="btn ba" onclick="openSetupGuide()">Make my own</button></div><button class="lk" style="padding-left:0;margin-top:8px" onclick="openMoments()">Add daily prayer or quiet time (optional)</button></div>';
+    renderNextUp(null,false);renderPrayers();renderFocus(active,new Map(),null);renderEditSheet();return;
   }
   const info=new Map(active.map(s=>[s.id,subjInfo(s,d)]));
   const pick=pickNext(active,info);
   renderNextUp(pick,true,[...info.values()].reduce((n,i)=>n+i.tot,0));
+  renderPrayers();renderFocus(active,info,pick);renderEditSheet();
   const mainDone=!pick||pick.g.hobby;
   T_GROUPS.forEach(g=>{
     const list=active.filter(g.f);if(!list.length)return;
@@ -631,7 +687,7 @@ function renderBoard(){
 
 function makeRow(s,t,done){
   const{idx,type,text}=t;
-  if(editTask&&editTask.sid===s.id&&editTask.type===type&&editTask.idx===idx)return makeEditRow(s,t);
+  if(editTask&&hsView()==='all'&&editTask.sid===s.id&&editTask.type===type&&editTask.idx===idx)return makeEditRow(s,t);
   const row=mk('div','tr'+(t.other?' other':''));
   const cb=mk('div','cb'+(done?' on':''));cb.innerHTML=done?CHK:'';
   const tt=mk('span','tt'+(done?' done':''));
@@ -657,8 +713,8 @@ function openEdit(sid,type,idx){
   const t=type==='r'?(s.tasks||[])[idx]:(getDD().extras||[]).filter(e=>e.subjectId===sid)[idx];if(!t)return;
   editTask={sid,type,idx,text:t.text,days:Array.isArray(t.days)&&t.days.length?t.days.slice():[0,1,2,3,4,5,6],to:sid};
   // make sure the row is visible, wherever the task is listed
-  openSubj.set(sid,true);const g=T_GROUPS.find(z=>z.f(s));if(g&&g.hobby)hobbyOpen=true;
-  if(getDD().checks[sid+':'+type+':'+idx])shownDone.add(sid);if(type==='r'&&!dueOn(t,TODAY))shownOther.add(sid);
+  if(hsView()==='all'){openSubj.set(sid,true);const g=T_GROUPS.find(z=>z.f(s));if(g&&g.hobby)hobbyOpen=true;
+  if(getDD().checks[sid+':'+type+':'+idx])shownDone.add(sid);if(type==='r'&&!dueOn(t,TODAY))shownOther.add(sid);}
   renderBoard();
   const f=document.querySelector('[data-fk="edit"]');if(f){f.focus();f.select();}
 }
@@ -692,7 +748,7 @@ function editBase(fn){
   fn(rows);
   const nc={};Object.keys(d.checks).forEach(k=>{if(k.split(':')[1]!=='r')nc[k]=d.checks[k];});
   subjs.forEach(s=>{const l=rows.get(s.id);s.tasks=l.map(r=>r.t);l.forEach((r,i)=>{if(r.on!==undefined)nc[s.id+':r:'+i]=r.on;});});
-  d.checks=nc;setSubjs(subjs);setDD(d);nuSkip.clear();
+  d.checks=nc;setSubjs(subjs);setDD(d);nuSkip.clear();nowKey=null;
 }
 function afterTaskChange(){refreshSavedToday();renderBoard();renderCard();renderSList();refreshStatsIfActive();}
 function moveTask(by){
@@ -779,7 +835,7 @@ function refreshStatsIfActive(){
 }
 
 // v14: Undo — snapshot today's board before a change, offer to put it back for 6 seconds.
-const UNDO_KEYS=()=>['hs:subjs','hs:d:'+TODAY,'hs:bad:'+TODAY];
+const UNDO_KEYS=()=>['hs:roadmap','hs:rmxp','hs:subjs','hs:d:'+TODAY,'hs:bad:'+TODAY];
 const snapToday=()=>UNDO_KEYS().map(k=>[k,localStorage.getItem(k)]);
 let undoFn=null,undoTimer=null;
 // Undo puts back a snapshot, so it is only valid until the next change. Without this, undoing a
@@ -796,8 +852,9 @@ function offerUndo(label,snap){
       if(localStorage.getItem(k)===v)return;
       v===null?localStorage.removeItem(k):localStorage.setItem(k,v);
     }catch{}});
-    refreshSavedToday();undoFn=null;editTask=null;nuSkip.clear();t.remove();
+    refreshSavedToday();undoFn=null;editTask=null;nuSkip.clear();nowKey=null;t.remove();
     renderBoard();renderCard();renderBadHabits();renderSList();renderSealed();refreshStatsIfActive();
+    if(document.getElementById('panel-roadmap').classList.contains('active'))renderRoadmap();
   };
   b.onclick=()=>{if(undoFn)undoFn();};
   t.appendChild(m);t.appendChild(b);document.body.appendChild(t);
@@ -807,11 +864,23 @@ function offerUndo(label,snap){
 
 // If today was already saved with "Save & close day", keep that saved record in step with later
 // changes. The saved day is never rebuilt, so without this anything ticked afterwards was lost.
+// A closed day counts for the streak only while something in it is done. Ticking or un-ticking after
+// closing the day has to move the streak too, so the numbers from before today are kept.
+function countToday(done){
+  const last=getLast();
+  if(done>0&&last!==TODAY){
+    _s('hs:streakPrev',{d:TODAY,last,n:getStreak()});
+    _s('hs:streak',streakContinues(last,TODAY)?getStreak()+1:1);_ss('hs:last',TODAY);
+  }else if(done<=0&&last===TODAY){
+    const p=_g('hs:streakPrev',null);if(!p||p.d!==TODAY)return;
+    _s('hs:streak',Number(p.n)||0);if(p.last)_ss('hs:last',p.last);else localStorage.removeItem('hs:last');
+  }
+}
 function refreshSavedToday(){
   const hist=getHist(),h=hist.find(z=>z.date===TODAY);if(!h)return;
   const{done,tot,rawTodXP}=stats(),bad=badHabitsToday();
   Object.assign(h,{done,total:tot,xp:rawTodXP,bySubject:subjectBreakdownToday(),badHabits:bad,badCount:bad.length});
-  _s('hs:hist',hist);
+  _s('hs:hist',hist);countToday(done);
 }
 
 // Compare before/after and let the System comment on the biggest thing that happened.
@@ -908,7 +977,7 @@ function addTask(sid,text,type){
 }
 
 function delTask(sid,idx,type){
-  editTask=null;
+  editTask=null;nowKey=null;
   if(type==='r'){
     editBase(rows=>{const l=rows.get(sid);if(l)l.splice(idx,1);});renderSList();
   }else if(type==='e'){
@@ -1009,11 +1078,8 @@ function saveDay(){
   if(i>=0)hist[i]=e;else hist.push(e);_s('hs:hist',hist);
   // Only days with real activity extend the streak — a 0-done day shouldn't count, to stay
   // consistent with autoCommitPastDays (which already enforces this for auto-recovered days).
-  if(done>0){
-    const last=getLast();
-    if(streakContinues(last,TODAY))_s('hs:streak',getStreak()+1);else if(last!==TODAY)_s('hs:streak',1);
-    _ss('hs:last',TODAY);
-  }
+  countToday(done);
+  hsSheet(null);
   const btn=document.getElementById('sbtn');
   btn.textContent='✓ Day saved';btn.className='btn bp ok';
   setTimeout(()=>{btn.textContent='Save & close day';btn.className='btn bp';},2500);
@@ -1043,6 +1109,7 @@ function loadCfgForm(){
   document.getElementById('ci-sub2').value=c.subtitle||'';
   document.getElementById('ci-xptask').value=c.xpPerTask??25;
   document.getElementById('ci-xpbad').value=c.xpPerBadHabit??15;
+  document.getElementById('ci-xpstep').value=c.xpPerStep;
   document.getElementById('ci-fx').value=['full','calm','off'].includes(c.fx)?c.fx:'full';
 }
 
@@ -1054,8 +1121,9 @@ function saveCfg(){
   const xb=parseInt(document.getElementById('ci-xpbad').value,10);
   if(!isNaN(xt)&&xt>0)c.xpPerTask=Math.min(1000,xt);
   if(!isNaN(xb)&&xb>=0)c.xpPerBadHabit=Math.min(1000,xb);
+  const xs=parseInt(document.getElementById('ci-xpstep').value,10);if(!isNaN(xs)&&xs>=0)c.xpPerStep=Math.min(1000,xs);
   c.fx=document.getElementById('ci-fx').value;
-  setCfg(c);refreshSavedToday();loadCfgForm();renderCard();renderBoard();renderBadHabits();sysAlert('Saved.');
+  setCfg(c);refreshSavedToday();loadCfgForm();renderCard();renderBoard();renderBadHabits();sysAlert('Saved.');hsSound('done',.5);
 }
 
 function renderSList(){
@@ -1141,7 +1209,7 @@ function renderHistory(){
   const el=document.getElementById('hl');
   const{done,tot,todXP}=stats();
   const todayRow={date:TODAY,done,total:tot,xp:todXP,live:true};
-  const prevDays=getHist().filter(h=>h.date!==TODAY).sort((p,q)=>q.date.localeCompare(p.date));
+  const prevDays=histXP().filter(h=>h.date!==TODAY).sort((p,q)=>q.date.localeCompare(p.date));
 
   let html=historyRowHtml(todayRow);
   if(prevDays.length){
@@ -1202,19 +1270,30 @@ function jumpToNoteDay(date){
 }
 
 // ── UI ────────────────────────────────────────────────────
+// Opening animation: the sections of a page unfold one after another. Plays once per visit, not on every change.
+let enterT=null;
+function playEnter(el){
+  document.querySelectorAll('.entering').forEach(z=>z.classList.remove('entering'));clearTimeout(enterT);
+  if(!el||getCfg().fx==='off')return;
+  el.classList.add('entering');enterT=setTimeout(()=>el.classList.remove('entering'),1000);
+}
 function switchTab(btn,name){
+  if(!btn.classList.contains('active'))hsSound('tab');
   document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
   document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
-  btn.classList.add('active');document.getElementById('panel-'+name).classList.add('active');
+  btn.classList.add('active');document.getElementById('panel-'+name).classList.add('active');document.body.dataset.tab=name;
   const tb=document.querySelector('.tabs'),pn=document.getElementById('panel-'+name);
   if(tb&&pn){const sticky=getComputedStyle(tb).position==='sticky';
     const y=pn.getBoundingClientRect().top+scrollY-(sticky?tb.offsetHeight+18:12);
     if(scrollY>y)scrollTo({top:Math.max(0,y),behavior:'instant'});}
+  hsSheet(null);
+  if(name==='today')renderBoard();else document.body.classList.remove('fit');
   if(name==='history')renderHistory();
   if(name==='stats')renderStats();
-  if(name==='settings'){loadCfgForm();renderSList();renderDeadlines();renderBadHabitSettings();window.renderPrayerSettings&&renderPrayerSettings();window.renderRemindSettings&&renderRemindSettings();window.showInstall&&showInstall();}
+  if(name==='settings'){openSetting(null);loadCfgForm();renderSList();renderDeadlines();renderBadHabitSettings();window.renderPrayerSettings&&renderPrayerSettings();window.renderRemindSettings&&renderRemindSettings();window.showInstall&&showInstall();}
   if(name==='dreams')renderDreams();
-  if(name==='roadmap')renderRoadmap();
+  if(['history','stats','settings','dreams'].includes(name))playEnter(document.getElementById('panel-'+name));
+  if(name==='roadmap'){rmView=null;renderRoadmap();const r=document.getElementById('rm-root');r.classList.add('enter');setTimeout(()=>r.classList.remove('enter'),450);} // opens once, not on every tap
 }
 
 function sysAlert(msg){
@@ -1228,23 +1307,61 @@ function sysConfirm(msg){
     const b=document.createElement('div');b.className='sys-win';
     b.innerHTML='<div class="sys-wt">[ SYSTEM ]</div><div class="sys-wm"></div><div class="sys-wb"><button class="btn" data-v="0">Cancel</button><button class="btn bp" data-v="1">Confirm</button></div>';
     b.querySelector('.sys-wm').textContent=String(msg);o.appendChild(b);document.body.appendChild(o);
+    const danger=/reset|delete|clear|remove|replace|turn this off/i.test(msg),grave=/RESET EVERYTHING|Clear all subjects/.test(msg);if(danger)b.classList.add('danger');hsSound(danger?'warn':'open');
     const back=document.activeElement,key=e=>{if(e.key==='Escape'){e.preventDefault();done(false);}};
-    const done=v=>{document.removeEventListener('keydown',key,true);o.remove();if(back&&back.isConnected&&back.focus)back.focus({preventScroll:true});res(v);};
+    const done=v=>{hsSound(!v?'shut':grave?'wipe':danger?'del':'add');document.removeEventListener('keydown',key,true);o.remove();if(back&&back.isConnected&&back.focus)back.focus({preventScroll:true});res(v);};
     document.addEventListener('keydown',key,true);b.setAttribute('role','alertdialog');b.setAttribute('aria-modal','true');
     o.onclick=e=>{if(e.target===o)done(false);};
     b.querySelectorAll('button').forEach(x=>x.onclick=()=>done(x.dataset.v==='1'));
-    b.querySelector(/reset|delete|clear|remove|replace/i.test(msg)?'[data-v="0"]':'[data-v="1"]').focus();
+    b.querySelector(danger?'[data-v="0"]':'[data-v="1"]').focus();
   });
 }
 const mk=(t,c)=>{const e=document.createElement(t);if(c)e.className=c;return e;};
 const x=s=>s?String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'):'';
 
-// ── ROADMAP (progress tracking only — never touches XP or streak) ──
+// ── ROADMAP (finished steps give XP; the streak depends on daily tasks only) ──
 // Ships empty: users add their own, by hand or from a setup file (js/setup.js).
 const RM_DEFAULT={tracks:[]};
 const getRM=()=>{const r=_g('hs:roadmap',null);return(r&&Array.isArray(r.tracks))?r:JSON.parse(JSON.stringify(RM_DEFAULT));};
-const setRM=v=>_s('hs:roadmap',v);
-const RM_LBL={todo:'Not started',learning:'Learning',passed:'Passed'},RM_NEXT={todo:'learning',learning:'passed',passed:'todo'};
+const setRM=v=>{dropUndo();_s('hs:roadmap',v);syncRmXP();};
+// XP from finished steps: {stepId:{d:date, xp}}, and one entry per finished roadmap ('t:'+id, with the
+// number of steps it was earned for). Kept apart from the daily history, which only records tasks.
+// A step that is started again gives its XP back; deleting a finished roadmap keeps what it earned.
+const getRmXP=()=>{const v=_g('hs:rmxp',null);return v&&typeof v==='object'&&!Array.isArray(v)?v:{};};
+const rmXPOn=ds=>Object.values(getRmXP()).reduce((a,e)=>a+(e&&(!ds||e.d===ds)&&Number(e.xp)>0?Number(e.xp):0),0);
+const RM_BONUS=3; // finishing a whole roadmap of 3 or more steps pays this many steps extra
+function syncRmXP(){
+  const L=getRmXP(),per=getCfg().xpPerStep,was=JSON.stringify(L);
+  getRM().tracks.forEach(t=>{
+    const ok=t.topics.filter(p=>p.status==='passed');
+    t.topics.forEach(p=>{if(p.status!=='passed')delete L[p.id];else if(!L[p.id])L[p.id]={d:isDay(p.passedOn)&&p.passedOn<=TODAY?p.passedOn:TODAY,xp:per};});
+    const k='t:'+t.id;
+    if(L[k]&&ok.length<L[k].n)delete L[k];
+    else if(!L[k]&&t.topics.length>=3&&ok.length===t.topics.length)L[k]={d:ok.reduce((a,p)=>L[p.id].d>a?L[p.id].d:a,''),xp:per*RM_BONUS,n:ok.length};
+  });
+  if(JSON.stringify(L)!==was)_s('hs:rmxp',L);
+}
+const isDay=v=>/^\d{4}-\d{2}-\d{2}$/.test(v||'');
+// Saved days with their roadmap XP added, including days on which only a roadmap step was finished.
+function histXP(){
+  const by={};Object.values(getRmXP()).forEach(e=>{if(e&&isDay(e.d)&&Number(e.xp)>0)by[e.d]=(by[e.d]||0)+Number(e.xp);});
+  const out=getHist().map(h=>{const a=by[h.date]||0;delete by[h.date];return a?{...h,xp:(h.xp||0)+a}:h;});
+  Object.keys(by).forEach(d=>{if(d!==TODAY)out.push({date:d,done:0,total:0,xp:by[d]});});
+  return out;
+}
+// Moves a step to its next state, with the same reactions a finished task gets.
+function rmAdvance(tid,pid){
+  const before=snapToday(),was=stats(),R=getRM(),t=R.tracks.find(z=>z.id===tid),p=t&&t.topics.find(z=>z.id===pid);if(!p)return;
+  const had=!!getRmXP()['t:'+tid],undo=p.status==='passed',sum=rmXPOn();
+  p.status=RM_NEXT[p.status];if(p.status==='passed'){p.passedOn=rmToday();p.passedAt=Date.now();}else{p.passedOn=null;delete p.passedAt;}
+  setRM(R);renderRoadmap();renderCard();
+  if(undo){const lost=sum-rmXPOn();sysAlert('Step reopened'+(lost?', -'+lost+' XP':'')+'.');react(was,null);return;}
+  if(p.status!=='passed'){react(was,null);return;}
+  const b=getRmXP()['t:'+tid],got=!had&&b;offerUndo('Step finished, +'+(getCfg().xpPerStep+(got?b.xp:0))+' XP',before);
+  if(got&&window.hsBanner){hsBanner('ROADMAP CLEARED',t.name+', bonus +'+b.xp+' XP','gold');const r=document.querySelector('.hud').getBoundingClientRect();window.hsWave&&hsWave(r.left+r.width/2,innerHeight/2,'gold');setTimeout(()=>react(was,null),2700);}
+  else react(was,null);
+}
+const RM_LBL={todo:'Not started',learning:'Learning',passed:'Passed'},RM_NEXT={todo:'learning',learning:'passed',passed:'learning'};
 function rmToday(){const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
 function rmDays(ds){const[a,b,c]=ds.split('-').map(Number),n=new Date();return Math.round((new Date(a,b-1,c)-new Date(n.getFullYear(),n.getMonth(),n.getDate()))/864e5);}
 const rmEdit=new Set();let rmNew=false;
@@ -1264,7 +1381,7 @@ function rmNewForm(root){
   const t=rmIn('','Topics, one per line. Optional goal after a bar:\nChords | play 4 chords cleanly\nStrumming',()=>{},'textarea');t.style.marginTop='10px';c.appendChild(t);
   const row=mk('div','rm-add');
   row.appendChild(rmBtn('Create roadmap','btn bp',()=>{const n=name.value.trim();if(!n){name.focus();return;}
-    rmMut(R=>{const T={id:rmUid(),name:n,color:col.value,note:'',topics:[]};rmParse(t.value).forEach(p=>T.topics.push({id:rmUid(),n:0,name:p.name,goal:p.goal,src:'',key:false,status:'todo',passedOn:null}));rmRenum(T);R.tracks.push(T);rmEdit.add(T.id);});rmNew=false;renderRoadmap();}));
+    rmMut(R=>{const T={id:rmUid(),name:n,color:col.value,note:'',topics:[]};rmParse(t.value).forEach(p=>T.topics.push({id:rmUid(),n:0,name:p.name,goal:p.goal,src:'',key:false,status:'todo',passedOn:null}));rmRenum(T);R.tracks.push(T);rmEdit.add(T.id);rmView=T.id;});rmNew=false;renderRoadmap();}));
   row.appendChild(rmBtn('Cancel','btn',()=>{rmNew=false;renderRoadmap();}));
   c.appendChild(row);root.appendChild(c);setTimeout(()=>name.focus(),0);
 }
@@ -1281,57 +1398,102 @@ function rmEditBox(card,t,ti,R){
   const ac=mk('div','rm-add');
   ac.appendChild(rmBtn('↑ Move up','btn bs',()=>rmMut(Z=>rmMove(Z.tracks,ti,-1))));
   ac.appendChild(rmBtn('↓ Move down','btn bs',()=>rmMut(Z=>rmMove(Z.tracks,ti,1))));
-  ac.appendChild(rmBtn('Delete roadmap','btn bs rm-danger',e=>rmAsk(e.currentTarget,()=>rmMut(Z=>{Z.tracks.splice(ti,1);}))));
+  ac.appendChild(rmBtn('Delete roadmap','btn bs rm-danger',e=>rmAsk(e.currentTarget,()=>rmMut(Z=>{Z.tracks.splice(ti,1);rmView=null;}))));
   bx.appendChild(ac);card.appendChild(bx);
+}
+// The step to work on: the first one being learned, otherwise the first not started.
+function rmNow(rm){
+  for(const st of ['learning','todo'])for(const t of rm.tracks){const p=t.topics.find(z=>z.status===st);if(p)return{topic:p,track:t};}
+  return{topic:null,track:null};
+}
+// The Roadmap tab is a short menu: the step to do now, then one line per roadmap. Tapping a
+// roadmap opens it on its own page, with a way back.
+let rmView=null;
+const rmOpen=new Set(),rmAll=new Set(),rmPast=new Set(),RM_FEW=8;
+let rmUndoAt=0; // a double tap on Undo must not undo two steps
+const RM_DO={todo:'Start',learning:'Finish',passed:'Undo'};
+function rmStep(t,p){return rmBtn(RM_DO[p.status],'rm-s '+p.status,()=>{if(p.status==='passed'){if(Date.now()-rmUndoAt<600)return;rmUndoAt=Date.now();}rmAdvance(t.id,p.id);},p.status==='passed'?'Not finished after all: takes its XP back':'');}
+// Setup files may write a goal as "🎯 16 Dec 2026 · what to do. ✅ how you know it is finished".
+function rmGoal(g){
+  let t=String(g||''),date='',fin='';const m=t.match(/^🎯\s*(\d{1,2} \w{3,9} \d{4})\s*[·.]?\s*/u);if(m){date=m[1];t=t.slice(m[0].length);}
+  const i=t.indexOf('✅');if(i>=0){fin=t.slice(i+1).trim();t=t.slice(0,i).trim();}
+  return{date,text:t.replace(/^⏸\s*/u,''),fin};
+}
+function rmInfo(p){
+  const g=rmGoal(p.goal),row=(k,v)=>v?'<dt>'+k+'</dt><dd>'+x(v)+'</dd>':'';
+  return'<dl class="rm-dl">'+row('What to do',g.text)+row('Finished when',g.fin)+row('Target date',g.date)+row(/^(Proof|Opens|Reaches)/.test(p.src||'')?'Notes':'Use',p.src)+(p.status==='passed'?row('Passed',p.passedOn):getCfg().xpPerStep?row('Reward','+'+getCfg().xpPerStep+' XP'):'')+'</dl>';
+}
+function rmDue(t){
+  if(!t.due)return'';const left=t.topics.filter(p=>p.n<=t.due.upTo&&p.status!=='passed').length,dd=rmDays(t.due.date);
+  return!left?'On target':dd>=0?dd+(dd===1?' day left':' days left'):Math.abs(dd)+' days late';
 }
 function renderRoadmap(){
   const rm=getRM(),root=document.getElementById('rm-root');root.innerHTML='';
-  if(!rmStorageOK()){const w=mk('div','rm-due');w.style.cssText='display:block;margin-bottom:12px;padding:10px 14px;border-radius:12px;color:#F87171;border-color:rgba(239,68,68,.5)';w.textContent='Your browser is blocking storage here, so changes will not be saved. Open this file directly in Chrome or Edge instead of a preview window.';root.appendChild(w);}
-  const all=rm.tracks.flatMap(t=>t.topics),passed=all.filter(t=>t.status==='passed').length,pct=all.length?Math.round(passed/all.length*100):0;
-  let now=null,nt=null;
-  for(const t of rm.tracks){const f=t.topics.find(p=>p.status==='learning');if(f){now=f;nt=t;break;}}
-  if(!now)for(const t of rm.tracks){const f=t.topics.find(p=>p.status==='todo');if(f){now=f;nt=t;break;}}
-  const top=mk('div','card');
-  top.innerHTML='<div class="rm-top"><div><div class="lbl">Overall progress</div><div class="rm-big">'+pct+'%</div></div><div class="rm-now"><div class="lbl">'+(now&&now.status==='learning'?'Learning now':'Start next')+'</div>'+(now?'<b>Topic '+now.n+': '+x(now.name)+'</b><div class="rm-note" style="margin:2px 0 0;color:'+nt.color+'">'+x(nt.name)+'</div>':'<b>'+(all.length?'Every topic passed':'No topics yet')+'</b>')+'</div></div><div class="rm-bar" style="color:#8B5CF6"><div style="width:'+pct+'%;background:linear-gradient(90deg,#7c3aed,#06b6d4)"></div></div><div class="rm-note">'+passed+' of '+all.length+' topics passed. Passing a topic only tracks progress, it gives no XP.</div>';
-  const nb=rmBtn('+ New roadmap','btn bp',()=>{rmNew=true;renderRoadmap();});nb.style.marginTop='14px';top.appendChild(nb);
-  root.appendChild(top);
+  if(!rmStorageOK()){const w=mk('div','info-txt');w.innerHTML='<span class="err">Your browser is blocking storage, so changes will not be saved. Open the app in a normal Chrome or Edge window.</span>';root.appendChild(w);}
+  const ti=rm.tracks.findIndex(t=>t.id===rmView);
+  if(ti>=0)return rmPage(root,rm,ti);
+  rmView=null;
+  const all=rm.tracks.flatMap(t=>t.topics),passed=all.filter(t=>t.status==='passed').length,{topic:now,track:nt}=rmNow(rm);
   if(rmNew)rmNewForm(root);
-  if(!rm.tracks.length){const e=mk('div','rm-note');e.style.padding='1rem';e.textContent='No roadmaps yet. Create one for any skill you want to learn, or load a setup file.';
-    const gb=rmBtn('Starter setup','btn bp',()=>openSetupGuide());gb.style.cssText='display:block;margin-top:12px';e.appendChild(gb);root.appendChild(e);}
-  rm.tracks.forEach((t,ti)=>{
-    const ed=rmEdit.has(t.id),done=t.topics.filter(p=>p.status==='passed').length,card=mk('div','card');
-    let due='';
-    if(t.due){const left=t.topics.filter(p=>p.n<=t.due.upTo&&p.status!=='passed').length,dd=rmDays(t.due.date);
-      due=left?'<div class="rm-due">Topics 1-'+t.due.upTo+': '+left+' left · '+(dd>=0?dd+' days to go':Math.abs(dd)+' days overdue')+'</div>':'<div class="rm-due" style="color:#34D399;border-color:rgba(16,185,129,.5)">Topics 1-'+t.due.upTo+' done</div>';}
-    const h=mk('div','rm-th');h.innerHTML='<div class="rm-tn"><div class="dot" style="background:'+t.color+';color:'+t.color+'"></div>'+x(t.name)+'</div>';
-    const rt=mk('div','rm-rt');rt.innerHTML='<span class="rm-cnt">'+done+'/'+t.topics.length+'</span>';
-    rt.appendChild(rmBtn(ed?'Done':'Edit','btn bs',()=>{ed?rmEdit.delete(t.id):rmEdit.add(t.id);renderRoadmap();}));
-    h.appendChild(rt);card.appendChild(h);
-    card.insertAdjacentHTML('beforeend','<div class="rm-bar" style="color:'+t.color+';margin-top:6px"><div style="width:'+(t.topics.length?Math.round(done/t.topics.length*100):0)+'%;background:'+t.color+'"></div></div>'+(t.note&&!ed?'<div class="rm-note">'+x(t.note)+'</div>':'')+(ed?'':due));
-    if(ed)rmEditBox(card,t,ti,rm);
-    t.topics.forEach((p,pi)=>{
-      const r=mk('div','rm-t '+p.status);r.appendChild(Object.assign(mk('div','rm-n'),{textContent:p.n}));
-      if(!ed){
-        const bd=mk('div','rm-b');bd.innerHTML='<b>'+x(p.name)+(p.key?'<em class="rm-k">KEY</em>':'')+'</b>'+(p.goal?'<span>'+x(p.goal)+'</span>':'')+(p.src?'<i>'+x(p.src)+'</i>':'')+(p.passedOn?'<i> · passed '+p.passedOn+'</i>':'');r.appendChild(bd);
-        r.appendChild(rmBtn(RM_LBL[p.status],'rm-s '+p.status,()=>rmMut(Z=>{const P=Z.tracks[ti].topics[pi];P.status=RM_NEXT[P.status];P.passedOn=P.status==='passed'?rmToday():null;})));
-      }else{
-        const bd=mk('div','rm-b');
-        bd.appendChild(rmIn(p.name,'Topic name',v=>{if(v)rmMut(Z=>{Z.tracks[ti].topics[pi].name=v;},true);}));
-        const g=rmIn(p.goal,'What you must be able to do',v=>rmMut(Z=>{Z.tracks[ti].topics[pi].goal=v;},true));g.style.marginTop='6px';bd.appendChild(g);
-        const sr=rmIn(p.src,'Source / resource (optional)',v=>rmMut(Z=>{Z.tracks[ti].topics[pi].src=v;},true));sr.style.marginTop='6px';bd.appendChild(sr);r.appendChild(bd);
-        const ctl=mk('div','rm-ctl');
-        ctl.appendChild(rmBtn('↑','btn bs',()=>rmMut(Z=>{rmMove(Z.tracks[ti].topics,pi,-1);rmRenum(Z.tracks[ti]);})));
-        ctl.appendChild(rmBtn('↓','btn bs',()=>rmMut(Z=>{rmMove(Z.tracks[ti].topics,pi,1);rmRenum(Z.tracks[ti]);})));
-        ctl.appendChild(rmBtn('KEY','btn bs'+(p.key?' bp':''),()=>rmMut(Z=>{Z.tracks[ti].topics[pi].key=!Z.tracks[ti].topics[pi].key;}),'Mark as most important'));
-        ctl.appendChild(rmBtn('×','btn bs rm-danger',e=>rmAsk(e.currentTarget,()=>rmMut(Z=>{Z.tracks[ti].topics.splice(pi,1);rmRenum(Z.tracks[ti]);})),'Delete topic'));
-        r.appendChild(ctl);
-      }
-      card.appendChild(r);
-    });
-    const ad=mk('div','rm-add'),inp=mk('input','inf');inp.placeholder='Add a topic to '+t.name+'…';
-    const add=()=>{const v=inp.value.trim();if(!v)return;rmMut(Z=>{const T=Z.tracks[ti];T.topics.push({id:rmUid(),n:T.topics.length+1,name:v,goal:'',src:'',key:false,status:'todo',passedOn:null});});};
-    inp.onkeydown=e=>{if(e.key==='Enter')add();};ad.appendChild(inp);ad.appendChild(rmBtn('Add','btn bp',add));card.appendChild(ad);root.appendChild(card);
+  if(now){
+    const w=mk('section','qw');
+    w.innerHTML='<header class="qw-h"><span class="qw-i">!</span><h2>'+(now.status==='learning'?'Current step':'Next step')+'</h2></header><div class="rm-nn">'+x(now.name)+'</div>'+rmInfo(now);
+    const b=rmStep(nt,now);b.textContent=now.status==='todo'?'Start this step':'Finish this step';b.classList.add('wide');w.appendChild(b);
+    if(now.status==='learning')w.appendChild(rmBtn('Undo start','lk rm-us',()=>rmMut(Z=>{const P=Z.tracks.find(z=>z.id===nt.id).topics.find(z=>z.id===now.id);if(P)P.status='todo';})));
+    root.appendChild(w);
+  }else if(!rmNew){
+    const e=mk('section','qw');e.innerHTML='<header class="qw-h"><span class="qw-i">!</span><h2>'+(all.length?'Every step passed':'No roadmap yet')+'</h2></header><p class="qw-s">'+(all.length?'Add a new roadmap when you are ready for more.':'A roadmap breaks a big goal into small steps. Make one, or load a setup file.')+'</p>';
+    if(!all.length)e.appendChild(rmBtn('Starter setup','btn bp',()=>openSetupGuide()));root.appendChild(e);
+  }
+  // the step finished last, with a way to take it back at any time
+  let lt=null,lp=null;rm.tracks.forEach(t=>t.topics.forEach(p=>{if(p.status!=='passed')return;
+    const k=q=>(q.passedOn||'')+String(q.passedAt||0).padStart(15,'0');if(!lp||k(p)>=k(lp)){lp=p;lt=t;}}));
+  if(lp&&!rmNew){const e=mk('div','rm-last');e.innerHTML='<span>Last finished</span><b>'+x(lp.name)+'</b>';e.appendChild(rmStep(lt,lp));root.appendChild(e);}
+  const l=mk('div','menu');l.innerHTML='<div class="menu-h"><h3>All roadmaps</h3><span>'+passed+' of '+all.length+' passed</span></div>';
+  if(!rmNew)l.firstChild.appendChild(rmBtn('+ New','lk',()=>{rmNew=true;renderRoadmap();scrollTo(0,0);},'New roadmap'));
+  rm.tracks.forEach(t=>{
+    const n=t.topics.filter(p=>p.status==='passed').length,q=t.topics.length,b=mk('button','menu-r'+(t===nt?' on':'')+(q&&n===q?' ok':''));
+    b.innerHTML='<b>'+x(t.name)+'</b><span>'+(q&&n===q?'Cleared':rmDue(t))+'</span><i>'+n+'/'+q+'</i><u style="width:'+(q?n/q*100:0)+'%"></u>';
+    b.onclick=()=>{rmView=t.id;hsOpened();renderRoadmap();scrollTo(0,0);playEnter(document.getElementById('rm-root'));};l.appendChild(b);
   });
+  root.appendChild(l);
+}
+function rmPage(root,rm,ti){
+  const t=rm.tracks[ti],ed=rmEdit.has(t.id),done=t.topics.filter(p=>p.status==='passed').length,now=rmNow(rm).topic,due=rmDue(t);
+  root.appendChild(rmBtn('‹ Back to roadmaps','back',()=>{rmView=null;rmEdit.delete(t.id);renderRoadmap();scrollTo(0,0);}));
+  const card=mk('div','rm-pg'),h=mk('div','menu-h');h.innerHTML='<h3>'+x(t.name)+'</h3><span>'+done+' of '+t.topics.length+(due?', '+due:'')+'</span>';
+  h.appendChild(rmBtn(ed?'Done':'Edit','lk',()=>{ed?rmEdit.delete(t.id):rmEdit.add(t.id);renderRoadmap();}));card.appendChild(h);
+  if(t.note&&!ed)card.insertAdjacentHTML('beforeend','<p class="rm-note">'+x(t.note)+'</p>');
+  if(ed)rmEditBox(card,t,ti,rm);
+  const rest=t.topics.filter(p=>p.status!=='passed'),few=new Set((rmAll.has(t.id)?rest:rest.slice(0,RM_FEW)).map(p=>p.id));
+  const fold=(set,n,what)=>{if(n<=0||ed)return;const on=set.has(t.id);card.appendChild(rmBtn((on?'Hide ':'Show ')+n+' '+what,'more',()=>{on?set.delete(t.id):set.add(t.id);renderRoadmap();}));};
+  fold(rmPast,done,done===1?'passed step':'passed steps');
+  t.topics.forEach((p,pi)=>{
+    if(!ed&&(p.status==='passed'?!rmPast.has(t.id):!few.has(p.id)))return;
+    const r=mk('div','rm-t '+p.status+(p===now?' now':''));
+    if(!ed){
+      const on=rmOpen.has(p.id),bd=mk('button','rm-b');bd.setAttribute('aria-expanded',on);
+      bd.innerHTML='<b>'+x(p.name)+'</b><span>'+x([p.key?'Key step':'',rmGoal(p.goal).date].filter(Boolean).join(', '))+'</span>';
+      bd.onclick=()=>{on?rmOpen.delete(p.id):rmOpen.add(p.id);renderRoadmap();};
+      r.appendChild(bd);r.appendChild(rmStep(t,p));if(on)r.insertAdjacentHTML('beforeend',rmInfo(p));
+    }else{
+      const bd=mk('div','rm-ed');
+      bd.appendChild(rmIn(p.name,'Step name',v=>{if(v)rmMut(Z=>{Z.tracks[ti].topics[pi].name=v;},true);}));
+      bd.appendChild(rmIn(p.goal,'What you must be able to do',v=>rmMut(Z=>{Z.tracks[ti].topics[pi].goal=v;},true)));
+      bd.appendChild(rmIn(p.src,'Source or notes (optional)',v=>rmMut(Z=>{Z.tracks[ti].topics[pi].src=v;},true)));r.appendChild(bd);
+      const ctl=mk('div','rm-ctl');
+      ctl.appendChild(rmBtn('↑','btn bs',()=>rmMut(Z=>{rmMove(Z.tracks[ti].topics,pi,-1);rmRenum(Z.tracks[ti]);}),'Move up'));
+      ctl.appendChild(rmBtn('↓','btn bs',()=>rmMut(Z=>{rmMove(Z.tracks[ti].topics,pi,1);rmRenum(Z.tracks[ti]);}),'Move down'));
+      ctl.appendChild(rmBtn('Key','btn bs'+(p.key?' bp':''),()=>rmMut(Z=>{Z.tracks[ti].topics[pi].key=!Z.tracks[ti].topics[pi].key;}),'Mark as most important'));
+      ctl.appendChild(rmBtn('×','btn bs rm-danger',e=>rmAsk(e.currentTarget,()=>rmMut(Z=>{Z.tracks[ti].topics.splice(pi,1);rmRenum(Z.tracks[ti]);})),'Delete step'));
+      r.appendChild(ctl);
+    }
+    card.appendChild(r);
+  });
+  fold(rmAll,rest.length-RM_FEW,'more steps');
+  const ad=mk('div','rm-add'),inp=mk('input','inf');inp.placeholder='Add a step';inp.setAttribute('aria-label','Add a step');
+  const add=()=>{const v=inp.value.trim();if(!v)return;rmMut(Z=>{const T=Z.tracks[ti];T.topics.push({id:rmUid(),n:T.topics.length+1,name:v,goal:'',src:'',key:false,status:'todo',passedOn:null});});};
+  inp.onkeydown=e=>{if(e.key==='Enter')add();};ad.appendChild(inp);ad.appendChild(rmBtn('Add','btn bp',add));card.appendChild(ad);root.appendChild(card);
 }
 
 // ── DREAMS ────────────────────────────────────────────────
@@ -1347,33 +1509,36 @@ const setGoals=v=>_s('hs:goals',v);
 const getQuotes=()=>_g('hs:quotes',JSON.parse(JSON.stringify(DEFAULT_QUOTES)));
 const setQuotes=v=>_s('hs:quotes',v);
 
+// After adding or removing, only the new card animates in; the others stay where they are.
+let dreamCalm=false,dreamNew='';
 function renderDreams(){
-  renderDreamSection('dreams-list','What this is all for',getDreams,setDreams,'dreams');
-  renderDreamSection('goals-list','Active goals',getGoals,setGoals,'goals');
-  renderQuotes();
+  renderDreamSection('goals-list','Goals',getGoals,setGoals,'goals');
+  renderDreamSection('dreams-list','Dreams',getDreams,setDreams,'dreams');
+  renderQuotes();dreamCalm=false;dreamNew='';
 }
 
 function renderDreamSection(elId,title,getter,setter,key){
   const el=document.getElementById(elId);if(!el)return;
   const items=getter();
-  const card=mk('div','card');
-
-  // Title
-  const lbl=mk('div','lbl');lbl.textContent=title;card.appendChild(lbl);
+  const card=mk('div','dsec');
+  const head=mk('div','menu-h'),addB=mk('button','lk');head.innerHTML='<h3>'+title+'</h3>';addB.textContent='+ Add';addB.setAttribute('aria-expanded','false');
+  addB.onclick=()=>{const on=card.classList.toggle('adding');addB.textContent=on?'Cancel':'+ Add';addB.setAttribute('aria-expanded',on);if(on)card.querySelector('.dream-add .inf').focus();};
+  head.appendChild(addB);card.appendChild(head);
+  if(!items.length){const e=mk('p','rm-note');e.textContent=key==='goals'?'What are you working towards right now?':'What is all this effort for?';card.appendChild(e);}
 
   // Items
   items.forEach((item,i)=>{
-    const row=mk('div','di');
-    row.innerHTML=`<div style="font-size:18px;flex-shrink:0;margin-top:1px">${x(item.icon)}</div>
+    const row=mk('div','di'+(dreamCalm?(item.id&&item.id===dreamNew?' born':' calm'):''));row.style.setProperty('--i',i);
+    row.innerHTML=`<div class="di-i" style="font-size:18px;flex-shrink:0;margin-top:1px">${x(item.icon)}</div>
       <div style="flex:1;padding-right:1.5rem;min-width:0;overflow-wrap:anywhere;word-break:break-word">
-        <div style="font-weight:500;color:var(--text);margin-bottom:2px">${x(item.title)}</div>
-        <div style="font-size:12px;color:var(--text3)">${x(item.desc)}</div>
+        <div class="di-t">${x(item.title)}</div>
+        <div class="di-d">${x(item.desc)}</div>
       </div>`;
     const del=mk('button','di-del');del.innerHTML='&times;';del.title='Delete';
     del.onclick=async ()=>{
       if(!(await sysConfirm('Remove "'+item.title+'"?')))return;
       const updated=getter().filter((_,j)=>j!==i);
-      setter(updated);renderDreams();
+      dreamCalm=true;setter(updated);renderDreams();
     };
     row.appendChild(del);
     card.appendChild(row);
@@ -1398,8 +1563,8 @@ function renderDreamSection(elId,title,getter,setter,key){
     const desc=descInp.value.trim();
     if(!title2){titleInp.focus();return;}
     const updated=getter();
-    updated.push({id:key+'_'+Date.now(),icon,title:title2,desc});
-    setter(updated);
+    const nid=key+'_'+Date.now();updated.push({id:nid,icon,title:title2,desc});
+    dreamCalm=true;dreamNew=nid;setter(updated);
     iconInp.value='';titleInp.value='';descInp.value='';
     renderDreams();
   };
@@ -1414,13 +1579,15 @@ function renderDreamSection(elId,title,getter,setter,key){
 function renderQuotes(){
   const el=document.getElementById('quotes-list');if(!el)return;
   const items=getQuotes();
-  const card=mk('div','card');
-
-  const lbl=mk('div','lbl');lbl.textContent='Motivational quotes';card.appendChild(lbl);
+  const card=mk('div','dsec');
+  const head=mk('div','menu-h'),addB=mk('button','lk');head.innerHTML='<h3>Quotes</h3>';addB.textContent='+ Add';addB.setAttribute('aria-expanded','false');
+  addB.onclick=()=>{const on=card.classList.toggle('adding');addB.textContent=on?'Cancel':'+ Add';addB.setAttribute('aria-expanded',on);if(on)card.querySelector('.dream-add .inf').focus();};
+  head.appendChild(addB);card.appendChild(head);
+  if(!items.length){const e=mk('p','rm-note');e.textContent='Words that keep you going on a bad day.';card.appendChild(e);}
 
   items.forEach((item,i)=>{
-    const row=mk('div','di');
-    row.innerHTML=`<div style="font-size:18px;flex-shrink:0;margin-top:1px">${x(item.icon)}</div>
+    const row=mk('div','di'+(dreamCalm?(item.id&&item.id===dreamNew?' born':' calm'):''));row.style.setProperty('--i',i);
+    row.innerHTML=`<div class="di-i" style="font-size:18px;flex-shrink:0;margin-top:1px">${x(item.icon)}</div>
       <div style="flex:1;padding-right:1.5rem;min-width:0;overflow-wrap:anywhere;word-break:break-word">
         <div style="font-weight:500;color:var(--text);margin-bottom:2px;font-style:italic">"${x(item.quote)}"</div>
         ${item.author?`<div style="font-size:12px;color:var(--text3)">— ${x(item.author)}</div>`:''}
@@ -1429,7 +1596,7 @@ function renderQuotes(){
     del.onclick=async ()=>{
       if(!(await sysConfirm('Remove this quote?')))return;
       const updated=getQuotes().filter((_,j)=>j!==i);
-      setQuotes(updated);renderQuotes();
+      dreamCalm=true;setQuotes(updated);renderQuotes();dreamCalm=false;
     };
     row.appendChild(del);
     card.appendChild(row);
@@ -1453,8 +1620,8 @@ function renderQuotes(){
     const author=authorInp.value.trim();
     if(!quote){quoteInp.focus();return;}
     const updated=getQuotes();
-    updated.push({id:'q_'+Date.now(),icon,quote,author});
-    setQuotes(updated);
+    const nid='q_'+Date.now();updated.push({id:nid,icon,quote,author});
+    dreamCalm=true;dreamNew=nid;setQuotes(updated);
     iconInp.value='';quoteInp.value='';authorInp.value='';
     renderQuotes();
   };
@@ -1675,7 +1842,7 @@ function renderStats(){
 // Merge saved history + today's live numbers into one lookup by date.
 function statsDailyMap(){
   const map={};
-  getHist().forEach(h=>{map[h.date]={done:h.done,total:h.total,xp:h.xp,bySubject:h.bySubject,badCount:h.badCount||0,badHabits:h.badHabits||[]};});
+  histXP().forEach(h=>{map[h.date]={done:h.done,total:h.total,xp:h.xp,bySubject:h.bySubject,badCount:h.badCount||0,badHabits:h.badHabits||[]};});
   const{done,tot,todXP,badCount}=stats();
   map[TODAY]={done,total:tot,xp:todXP,bySubject:subjectBreakdownToday(),badCount,badHabits:badHabitsToday()};
   return map;
@@ -1762,7 +1929,7 @@ function renderHeatmap(){
 
 function renderXPChart(){
   const el=document.getElementById('stat-xpchart');if(!el)return;
-  const hist=getHist().filter(h=>h.date!==TODAY).sort((a,b)=>a.date.localeCompare(b.date));
+  const hist=histXP().filter(h=>h.date!==TODAY).sort((a,b)=>a.date.localeCompare(b.date));
   const{totXP}=stats();
   let cum=0;
   const cumPoints=hist.map(h=>{cum+=h.xp||0;return{date:h.date,xp:Math.max(0,cum)};}); // same sum as stats(): only the shown total stops at 0
@@ -1807,7 +1974,7 @@ function renderXPChart(){
 // (Cumulative XP can never go down by definition, so "upgrade/degrade" only makes sense day-to-day.)
 function renderDailyOutputChart(){
   const el=document.getElementById('stat-daily');if(!el)return;
-  const hist=getHist().filter(h=>h.date!==TODAY).sort((a,b)=>a.date.localeCompare(b.date));
+  const hist=histXP().filter(h=>h.date!==TODAY).sort((a,b)=>a.date.localeCompare(b.date));
   const{todXP}=stats();
   const pts=hist.map(h=>({date:h.date,xp:h.xp||0}));
   pts.push({date:TODAY,xp:todXP});
@@ -1962,6 +2129,8 @@ function checkDayRollover(){
 setInterval(checkDayRollover,30000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkDayRollover();});
 addEventListener('focus',checkDayRollover);
+addEventListener('pageshow',e=>{if(e.persisted)checkDayRollover();}); // page brought back from the browser's memory
+addEventListener('pointerdown',checkDayRollover,true); // a tap after midnight never lands on yesterday
 
 // v14: keyboard shortcuts for PC — 1-6 tabs, D done, S skip, N write log, Ctrl/Cmd+Z undo
 document.addEventListener('keydown',e=>{
@@ -1972,8 +2141,8 @@ document.addEventListener('keydown',e=>{
   const k=e.key.toLowerCase(),tabs=[...document.querySelectorAll('.tab')];
   if(/^[1-6]$/.test(k)){const b=tabs[+k-1];if(b){e.preventDefault();b.click();}return;}
   const onToday=document.getElementById('panel-today').classList.contains('active');
-  if(!onToday)return;
+  if(!onToday||document.querySelector('.sh.on'))return;
   if(k==='d'){const b=document.querySelector('#nextup .nb:not(.nb2)');if(b){e.preventDefault();b.click();}}
   else if(k==='s'){const b=document.querySelector('#nextup .nb2');if(b){e.preventDefault();b.click();}}
-  else if(k==='n'){const ta=document.getElementById('nta');e.preventDefault();ta.scrollIntoView({behavior:'smooth',block:'center'});ta.focus({preventScroll:true});}
+  else if(k==='n'){e.preventDefault();hsSheet('log');}
 });

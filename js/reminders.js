@@ -29,9 +29,8 @@ window.hsNotify=notify;
 
 function todaysEvents(){
   const r=getR(),ev=[];
-  const pc=window.getPrayerCfg&&getPrayerCfg();
-  if(r.prayers&&pc&&pc.enabled&&window.prayersFor){
-    prayersFor(new Date(TODAY+'T12:00:00')).forEach(p=>{
+  if(r.prayers){
+    hsMoments(new Date(TODAY+'T12:00:00')).forEach(p=>{
       ev.push({id:'p-'+p.key,when:new Date(p.at.getTime()-r.before*60000),title:p.label+(r.before?' in '+r.before+' min':' now'),body:p.label+' at '+p.text});
     });
   }
@@ -59,15 +58,15 @@ function icsDate(d){return d.getUTCFullYear()+String(d.getUTCMonth()+1).padStart
   +String(d.getUTCHours()).padStart(2,'0')+String(d.getUTCMinutes()).padStart(2,'0')+'00Z';}
 const esc=s=>String(s).replace(/[\\;,]/g,m=>'\\'+m).replace(/\n/g,'\\n');
 function exportCalendar(days){
-  const r=getR(),pc=window.getPrayerCfg&&getPrayerCfg(),L=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Hunter System//Reminders//EN','CALSCALE:GREGORIAN','METHOD:PUBLISH','X-WR-CALNAME:Hunter System'];
+  const r=getR(),pc=getPrayerCfg(),L=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Hunter System//Reminders//EN','CALSCALE:GREGORIAN','METHOD:PUBLISH','X-WR-CALNAME:Hunter System'];
   const stamp=icsDate(new Date());let n=0;
-  if(pc&&pc.enabled){
+  if(pc.kind!=='none'){
     for(let i=0;i<days;i++){
       const day=new Date(TODAY+'T12:00:00');day.setDate(day.getDate()+i);
-      prayersFor(day).forEach(p=>{
+      hsMoments(day).forEach(p=>{
         const end=new Date(p.at.getTime()+15*60000);
         L.push('BEGIN:VEVENT','UID:hs-'+localDateStr(day)+'-'+p.key+'@hunter-system','DTSTAMP:'+stamp,'DTSTART:'+icsDate(p.at),'DTEND:'+icsDate(end),
-          'SUMMARY:'+esc(p.label+' prayer'),'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+esc(p.label+' at '+p.text),'TRIGGER:-PT'+(r.before||0)+'M','END:VALARM','END:VEVENT');n++;
+          'SUMMARY:'+esc(p.label+(pc.kind==='islam'?' prayer':'')),'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+esc(p.label+' at '+p.text),'TRIGGER:-PT'+(r.before||0)+'M','END:VALARM','END:VEVENT');n++;
       });
     }
   }
@@ -77,7 +76,7 @@ function exportCalendar(days){
       'BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:Write your log and save the day','TRIGGER:PT0M','END:VALARM','END:VEVENT');n++;
   }
   L.push('END:VCALENDAR');
-  if(!n){sysAlert('Nothing to export: turn on prayer times or the close-day reminder first.');return;}
+  if(!n){sysAlert('Nothing to export: turn on prayer and quiet time or the close-day reminder first.');return;}
   const blob=new Blob([L.join('\r\n')+'\r\n'],{type:'text/calendar'}),url=URL.createObjectURL(blob),a=document.createElement('a');
   a.href=url;a.download='hunter-reminders-'+TODAY+'.ics';document.body.appendChild(a);a.click();
   setTimeout(()=>{a.remove();URL.revokeObjectURL(url);},1000);
@@ -93,12 +92,12 @@ window.renderRemindSettings=function(){
     :'Notifications are not turned on for this device yet.';
   el.innerHTML='<div class="info-txt">'+permTxt+'</div>'
     +(perm==='default'?'<button class="btn bp" id="rm-perm" style="margin-bottom:12px">Turn on notifications</button>':'')
-    +'<label class="pt-tog"><input type="checkbox" id="rm-p"'+(r.prayers?' checked':'')+'> Prayer reminders, <input class="inf rm-min" type="number" id="rm-before" min="0" max="60" value="'+(+r.before)+'"> minutes before</label>'
+    +'<label class="pt-tog"><input type="checkbox" id="rm-p"'+(r.prayers?' checked':'')+'> Prayer and quiet time, <input class="inf rm-min" type="number" id="rm-before" min="0" max="60" value="'+(+r.before)+'"> minutes before</label>'
     +'<label class="pt-tog"><input type="checkbox" id="rm-c"'+(r.closeOn?' checked':'')+'> "Close your day" at <input class="inf rm-time" type="time" id="rm-cat" value="'+x(r.closeAt)+'"></label>'
     +'<label class="pt-tog"><input type="checkbox" id="rm-n"'+(r.nudgeOn?' checked':'')+'> If a Critical subject is untouched, remind me at <input class="inf rm-time" type="time" id="rm-nat" value="'+x(r.nudgeAt)+'"></label>'
     +'<div class="btn-row" style="margin-top:6px"><button class="btn bp" id="rm-save">Save reminders</button><button class="btn" id="rm-test">Send a test</button></div>'
     +'<div class="info-txt" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)"><b>Alarms when the app is closed:</b> phones stop web apps in the background, so these reminders only fire while the app is open or recently used. '
-    +'For alarms you can rely on, add them to your calendar: the file has the next 30 days of prayer times plus the daily close-day reminder. '
+    +'For alarms you can rely on, add them to your calendar: the file has the next 30 days of your prayer or quiet times, if you use them, plus the daily close-day reminder. '
     +'On a phone, import it through Google Calendar on the web (Settings, Import) or open it with your calendar app.</div>'
     +'<button class="btn" id="rm-ics">Download calendar file (.ics)</button>';
   const $=id=>document.getElementById(id);

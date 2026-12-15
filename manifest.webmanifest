@@ -1,7 +1,7 @@
 {
   "name": "Hunter System",
   "short_name": "Hunter",
-  "description": "Daily quests, XP, streaks, prayer times and roadmaps.",
+  "description": "Daily quests, XP, streaks, roadmaps, and optional prayer or quiet time.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
