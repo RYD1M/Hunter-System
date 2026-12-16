@@ -224,7 +224,7 @@ function renderBackupNudge(){
   const last=_g('hs:lastExport',null),snooze=_g('hs:backupSnooze',null);
   const age=last?Math.round((new Date(TODAY+'T12:00:00')-new Date(last+'T12:00:00'))/864e5):null;
   if(snooze===TODAY||(last&&age<7)||(!last&&getHist().length<3)){el.innerHTML='';return;}
-  el.innerHTML='<div class="bnudge"><span>'+(last?'Last backup was '+age+' days ago.':'You have never made a backup.')+' Your data only lives in this browser.</span>'
+  el.innerHTML='<div class="bnudge"><span>'+(last?'Last backup was '+age+' days ago.':'You have never made a backup.')+'<em class="bn-why"> Your data only lives in this browser.</em></span>'
     +'<button class="btn bp" onclick="exportData()">Back up now</button>'
     +'<button class="bn-x" title="Remind me tomorrow" onclick="_s(\'hs:backupSnooze\',TODAY);renderBackupNudge()">&times;</button></div>';
 }
@@ -1300,7 +1300,7 @@ function switchTab(btn,name){
     const y=pn.getBoundingClientRect().top+scrollY-(sticky?tb.offsetHeight+18:12);
     if(scrollY>y)scrollTo({top:Math.max(0,y),behavior:'instant'});}
   hsSheet(null);
-  if(name==='today')renderBoard();else document.body.classList.remove('fit');
+  if(name==='today'){renderBoard();requestAnimationFrame(()=>window.renderFocus&&renderFocus());}else document.body.classList.remove('fit'); // fit again once the rest of the screen has settled
   if(name==='history')renderHistory();
   if(name==='stats')renderStats();
   if(name==='settings'){openSetting(null);loadCfgForm();renderSList();renderDeadlines();renderBadHabitSettings();window.renderPrayerSettings&&renderPrayerSettings();window.renderRemindSettings&&renderRemindSettings();window.showInstall&&showInstall();}
@@ -1457,7 +1457,7 @@ function renderRoadmap(){
     root.appendChild(w);
   }else if(!rmNew){
     const e=mk('section','qw');e.innerHTML='<header class="qw-h"><span class="qw-i">!</span><h2>'+(all.length?'Every step passed':'No roadmap yet')+'</h2></header><p class="qw-s">'+(all.length?'Add a new roadmap when you are ready for more.':'A roadmap breaks a big goal into small steps. Make one, or load a setup file.')+'</p>';
-    if(!all.length)e.appendChild(rmBtn('Starter setup','btn bp',()=>openSetupGuide()));root.appendChild(e);
+    if(!all.length)e.appendChild(rmBtn('Quick setup','btn bp',()=>openSetupGuide()));root.appendChild(e);
   }
   // the step finished last, with a way to take it back at any time
   let lt=null,lp=null;rm.tracks.forEach(t=>t.topics.forEach(p=>{if(p.status!=='passed')return;

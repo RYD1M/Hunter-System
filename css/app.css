@@ -1211,3 +1211,6 @@ body.pen #hud-r{animation:penr 2.4s steps(1) infinite}@keyframes penr{0%,92%{opa
 @media(prefers-reduced-motion:reduce){.set-top,#set-menu .menu,#set-menu .menu-r .set-ic,#set-back,.set-chip{transform:none!important}}
 #panel-settings .sjr{border-radius:3px;border-color:rgba(var(--t8),.25);background:none;-webkit-backdrop-filter:none;backdrop-filter:none;transition:transform .2s,box-shadow .2s,border-color .2s}
 @media(hover:hover){#panel-settings .sjr:hover{transform:translateY(-2px);box-shadow:0 8px 24px -14px rgba(var(--t25),.9)}}
+/* v18.1.2: the backup reminder is one short row on phones, so Today still fits on a small screen */
+.bn-why{font-style:normal}
+@media(max-width:640px){.bnudge{flex-wrap:nowrap;gap:8px;padding:6px 6px 6px 12px;margin-bottom:10px;font-size:12.5px;line-height:1.3}.bnudge span{min-width:0}.bn-why{display:none}.bnudge .btn{padding:8px 12px;min-height:36px;white-space:nowrap;flex:none}.bnudge .bn-x{flex:none}}

@@ -21,11 +21,11 @@ Made by [RYD1M](https://github.com/RYD1M), built with Claude.
 
 ## Getting started
 
-The app starts empty. Press **Use the starter setup** for a ready-made routine you can change, or make your own:
+The app starts empty. Press **Build my quests** to make your own list in about two minutes, or **Use a ready-made plan** for a routine you can change. For a big plan, use a setup file:
 
-1. **Settings → Starter setup → Download as .json**
+1. **Settings → Quick setup → Download the example**
 2. Edit the file in any text editor: subjects, tasks, roadmaps, bad habits, deadlines and goals. A task can be plain text, or `{"text": "Workout", "days": ["Mon", "Wed", "Fri"]}` for certain days only.
-3. **Upload my setup** and confirm what will be added.
+3. **Upload a setup file** and confirm what will be added.
 
 Loading a setup only adds to what you have. XP and history are kept.
 
@@ -63,7 +63,7 @@ Put large goals in **Roadmap** as small steps and work on one step at a time. Ea
 | `D` | Mark the current task done |
 | `S` | Skip it |
 | `N` | Write in the log |
-| `Ctrl` + `Z` | Undo, for a few seconds after a change |
+| `Ctrl` + `Z` | Undo a deleted or edited task, or a logged bad habit, for a few seconds |
 
 ### Good to know
 

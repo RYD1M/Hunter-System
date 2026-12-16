@@ -153,6 +153,7 @@ window.renderFocus=function(active,info,pick){
   function fitRows(lim){ // a finished day keeps showing what was finished
     build(keep,lim);const most=keep?total:total-doneN;
     for(let o;(o=over())>0&&lim>2;){lim=Math.max(2,Math.min(lim,most)-Math.max(1,Math.floor(o/46)));build(keep,lim);}
+    if(over()>0)document.body.classList.remove('fit'); // still too tall (small phone, long names): scroll instead of hiding the buttons under the tab bar
   }
   const cap=Math.ceil(innerHeight/26)*(wide?2:1),keep=doneN===total; // more rows than this can never fit, so do not even try
   if(!full&&total>cap){list.style.columnCount=wide?2:1;panel.classList.add('tight','tighter');fitRows(cap);return;}
