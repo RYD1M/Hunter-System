@@ -1365,13 +1365,13 @@ function histXP(){
 }
 // Moves a step to its next state, with the same reactions a finished task gets.
 function rmAdvance(tid,pid){
-  const before=snapToday(),was=stats(),R=getRM(),t=R.tracks.find(z=>z.id===tid),p=t&&t.topics.find(z=>z.id===pid);if(!p)return;
+  const was=stats(),R=getRM(),t=R.tracks.find(z=>z.id===tid),p=t&&t.topics.find(z=>z.id===pid);if(!p)return;
   const had=!!getRmXP()['t:'+tid],undo=p.status==='passed',sum=rmXPOn();
   p.status=RM_NEXT[p.status];if(p.status==='passed'){p.passedOn=rmToday();p.passedAt=Date.now();}else{p.passedOn=null;delete p.passedAt;}
   setRM(R);renderRoadmap();renderCard();
   if(undo){const lost=sum-rmXPOn();sysAlert('Step reopened'+(lost?', -'+lost+' XP':'')+'.');react(was,null);return;}
   if(p.status!=='passed'){react(was,null);return;}
-  const b=getRmXP()['t:'+tid],got=!had&&b;offerUndo('Step finished, +'+(getCfg().xpPerStep+(got?b.xp:0))+' XP',before);
+  const b=getRmXP()['t:'+tid],got=!had&&b;
   if(got&&window.hsBanner){hsBanner('ROADMAP CLEARED',t.name+', bonus +'+b.xp+' XP','gold');const r=document.querySelector('.hud').getBoundingClientRect();window.hsWave&&hsWave(r.left+r.width/2,innerHeight/2,'gold');setTimeout(()=>react(was,null),2700);}
   else react(was,null);
 }

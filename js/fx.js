@@ -29,7 +29,7 @@ for(const b of P){const d=Math.hypot(a.x-b.x,a.y-b.y);if(d<120){g.strokeStyle='r
 requestAnimationFrame(f);})();
 // A soft light follows the mouse inside the glass panels (cards have their own, just below).
 {const spot=document.createElement('div');spot.id='spot';spot.setAttribute('aria-hidden','true');document.body.appendChild(spot);
- const SEL='.qw,.sh-b,.menu,.rm-pg,.dsec .di,.dsec,.tabs,.hud-p,.hud-d,.dock';let on=null;const off=()=>{if(on){on=null;spot.style.opacity='0';}};
+ const SEL='.qw,.sh-b,.menu,.set-top,#panel-settings>.open,.rm-pg,.dsec .di,.dsec,.tabs,.hud-p,.hud-d,.dock';let on=null;const off=()=>{if(on){on=null;spot.style.opacity='0';}};
  addEventListener('pointermove',e=>{if(e.pointerType!=='mouse')return off();const t=e.target.closest&&e.target.closest(SEL);if(!t)return off();
    const r=t.getBoundingClientRect(),s=spot.style;s.setProperty('--x',e.clientX+'px');s.setProperty('--y',e.clientY+'px');
    if(on!==t){on=t;const c=getComputedStyle(t).getPropertyValue('--c').trim();s.setProperty('--sc',c||'120,200,255');}

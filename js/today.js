@@ -226,15 +226,33 @@ const MENU=[
   ['Your plan',[['subjects','Subjects and tasks',()=>plural(getSubjs().length,'subject')],['deadlines','Deadlines',()=>plural(getDeadlines().filter(d=>d.date>=TODAY).length,'deadline')+' ahead'],['habits','Bad habits',()=>plural(getBadHabits().length,'habit')],['setup','Quick setup',()=>'Quest builder or a ready-made plan']]],
   ['The app',[['profile','Profile and effects',()=>getCfg().hunterName||'Hunter'],['sound','Sounds',()=>hsSoundLabel()],['prayer','Prayer and quiet time',()=>hsMomentsLabel()],['remind','Reminders',()=>'']]]
 ];
+// one line icon per setting, drawn in the rank colour by CSS
+const SET_IC={data:'<path d="M12 3v11m0 0-4-4m4 4 4-4M4 16v4h16v-4"/>',clear:'<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4v4h4"/>',
+  subjects:'<path d="M4 6h3M10 6h10M4 12h3M10 12h10M4 18h3M10 18h7"/>',deadlines:'<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/>',
+  habits:'<path d="M12 3 2.5 20h19L12 3z"/><path d="M12 10v4M12 17v.5"/>',setup:'<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
+  profile:'<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.5 4.5-6 8-6s7 1.5 8 6"/>',sound:'<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
+  prayer:'<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',remind:'<path d="M6 16v-5a6 6 0 1 1 12 0v5l2 2H4l2-2z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>'};
+const setIc=k=>'<em class="set-ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+(SET_IC[k]||'')+'</svg></em>';
+// how long since the last backup, so the header can nudge before data is lost
+function setBackup(){
+  const d=_g('hs:lastExport',null);if(!d)return{cls:'warn',txt:'No backup yet'};
+  const n=Math.round((new Date(TODAY)-new Date(d))/864e5);
+  return n>7?{cls:'warn',txt:'Last backup '+n+' days ago'}:{cls:'ok',txt:n<1?'Backed up today':'Backed up '+plural(n,'day')+' ago'};
+}
 function renderSetMenu(){
   const el=$('set-menu');el.innerHTML='';
-  MENU.forEach(([h,rows])=>{const m=mk('div','menu');m.innerHTML='<div class="menu-h"><h3>'+h+'</h3></div>';
-    rows.forEach(([k,n,d])=>{const b=mk('button','menu-r');b.dataset.open=k;b.innerHTML='<b>'+n+'</b><span>'+x(d())+'</span><i>›</i>';b.onclick=()=>{openSetting(document.querySelector('[data-set='+k+']'));hsSound('open');playEnter($('panel-settings'));};m.appendChild(b);});
+  const bk=setBackup(),top=mk('div','set-top');
+  top.innerHTML='<div class="set-top-h"><span class="qw-i">!</span><h2>System settings</h2></div><p>Everything here is saved only on this device. Back up once a week so you never lose your progress.</p>';
+  const chip=mk('button','set-chip '+bk.cls);chip.innerHTML='<i></i>'+x(bk.txt)+(bk.cls==='warn'?'<span>Back up now</span>':'');
+  chip.onclick=()=>{openSetting(document.querySelector('[data-set=data]'));hsSound('open');playEnter($('panel-settings'));};top.appendChild(chip);el.appendChild(top);
+  MENU.forEach(([h,rows],gi)=>{const m=mk('div','menu');m.style.setProperty('--i',gi);m.innerHTML='<div class="menu-h"><h3>'+h+'</h3></div>';
+    rows.forEach(([k,n,d])=>{const b=mk('button','menu-r');b.dataset.open=k;b.innerHTML=setIc(k)+'<b>'+n+'</b><span>'+x(d())+'</span><i>›</i>';b.onclick=()=>{openSetting(document.querySelector('[data-set='+k+']'));hsSound('open');playEnter($('panel-settings'));};m.appendChild(b);});
     el.appendChild(m);});
 }
 window.openSetting=card=>{
   const p=$('panel-settings');p.classList.toggle('in',!!card);
   p.querySelectorAll('[data-set]').forEach(c=>c.classList.toggle('open',c===card));
+  if(card){const t=card.querySelector('.stit');if(t&&!t.querySelector('.set-ic'))t.insertAdjacentHTML('afterbegin',setIc(card.dataset.set));}
   if(card&&card.dataset.set==='sound')renderSoundSettings();
   if(card){scrollTo(0,0);hsOpened();}else renderSetMenu();
 };
